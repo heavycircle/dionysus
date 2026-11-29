@@ -1846,6 +1846,35 @@ case_init_no_project() {
     done
 }
 
+# init --no-project --test adds a test that includes the file with its main()
+# renamed: a passing example for a new file, a placeholder for an existing
+# one, both free of warnings on Linux and Windows.
+case_init_no_project_test() {
+    single init_single_test
+    export CFLAGS='-Wall -Wextra -Werror'
+    dino init --no-project --test day-01 >out 2>&1 || { cat out; return 1; }
+    grep -q 'created  day-01_test.c' out || { cat out; return 1; }
+    grep -q '#include "day-01.c"' day-01_test.c || return 1
+    dino test >out 2>&1 || { cat out; return 1; }
+    grep -q '100% tests passed, 0 tests failed out of 1' out || { cat out; return 1; }
+    [[ $(dino run day-01.c 2>/dev/null) == 'Hello from day-01!' ]] || return 1
+    dino build win64 day-01_test.c >out 2>&1 || { cat out; return 1; }
+    [[ -f build/win64/day-01_test.exe ]] || return 1
+    # An existing file keeps its code and gets a placeholder test that passes.
+    mkdir -p mine && sum_program mine/main.c
+    dino init --no-project --test mine/main.c >out 2>&1 || { cat out; return 1; }
+    grep -q 'exists   mine/main.c' out || { cat out; return 1; }
+    grep -q 'scanf' mine/main.c || { echo "main.c was overwritten"; return 1; }
+    dino test mine/main_test.c >out 2>&1 || { cat out; return 1; }
+    dino build win64 mine/main_test.c >out 2>&1 || { cat out; return 1; }
+    local cmd code
+    for cmd in 'init --test x' 'init --no-project --test foo_test.c'; do
+        eval "dino $cmd" >/dev/null 2>&1
+        code=$?
+        [[ $code == 2 ]] || { echo "dino $cmd: exit $code"; return 1; }
+    done
+}
+
 # dino cache lists what's unused, clean removes only that, and clean --all
 # removes dino's own folders and nothing else in DINO_HOME.
 case_cache() {

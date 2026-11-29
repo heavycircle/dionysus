@@ -6,7 +6,8 @@
 #     complete program (the latter a utest.h test, built with dino_test): it's
 #     built for each target and run (natively, under qemu-user or under wine),
 #     and must exit 0
-# Fragments without either aren't built. Intended for the Docker image, which
+# Fragments without either aren't built, nor is a block that includes a local
+# file (`#include "..."`), which can't be complete on its own. Intended for the Docker image, which
 # has every runner:
 #
 #   docker run --rm -v "$PWD:/repo:ro" dionysus /repo/tests/docs.sh arm64 win64
@@ -84,7 +85,7 @@ while IFS= read -r page; do
         /^```c[[:space:]]*$/ { inblock = 1; text = ""; next }
         inblock && /^```/ {
             inblock = 0
-            if (text ~ /int main\(|UTEST_MAIN\(\)/) { n++; f = out "_" n ".c"; printf "%s", text > f; close(f) }
+            if (text ~ /int main\(|UTEST_MAIN\(\)/ && text !~ /#include "/) { n++; f = out "_" n ".c"; printf "%s", text > f; close(f) }
             next
         }
         inblock { text = text $0 "\n" }

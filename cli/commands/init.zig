@@ -38,8 +38,13 @@ pub const usage =
     \\folder and the folders above it have none, and compile_commands.json
     \\covers every C and C++ file in the folder.
     \\
+    \\With --test too, also writes <name>_test.c, which includes the file with
+    \\its main() renamed, so the tests can call its functions; `dino test`
+    \\runs it. For a file that exists already, only the test is added.
+    \\
     \\Options:
     \\    --no-project        Write a single source file, not a project
+    \\    --test              With --no-project: also write a test for the file
     \\    --no-configure      Only write the files; don't run CMake
     \\    -C <dir>            Work from <dir>: <directory> is relative to it
     \\    -h, --help          Show this message
@@ -94,6 +99,60 @@ const main_template =
     \\
 ;
 
+/// main_template with the greeting in a function, for the test to call.
+const testable_main_template =
+    \\#include <stdio.h>
+    \\
+    \\static const char *greeting(void)
+    \\{{
+    \\    return "Hello from {0s}!";
+    \\}}
+    \\
+    \\int main(void)
+    \\{{
+    \\    puts(greeting());
+    \\    return 0;
+    \\}}
+    \\
+;
+
+/// A test for a single file: {0s} the file, {1s} the tests.
+/// The file's main() is renamed, so the one UTEST_MAIN() defines is the
+/// program's and the tests can call the file's functions, static ones too.
+const single_test_template =
+    \\#include <utest.h>
+    \\
+    \\// {0s} with its main() renamed, so that UTEST_MAIN() below is this
+    \\// program's: the tests can call {0s}'s functions, static ones too.
+    \\#define main solution_main
+    \\#include "{0s}"
+    \\#undef main
+    \\
+    \\{1s}
+    \\
+    \\UTEST_MAIN()
+    \\
+;
+
+const greeting_test =
+    \\UTEST({0s}, greets)
+    \\{{
+    \\    EXPECT_STREQ("Hello from {1s}!", greeting());
+    \\}}
+;
+
+/// For a file dino didn't write: what to call is the user's to fill in. Take
+/// strings rather than a FILE *: fmemopen, which would make one from a string,
+/// doesn't exist on Windows.
+const placeholder_test =
+    \\UTEST({0s}, works)
+    \\{{
+    \\    // Replace with calls to {1s}'s functions, passing input as a string, e.g.
+    \\    //     EXPECT_EQ(6, solve("1\n2\n3\n"));
+    \\    EXPECT_TRUE(1);
+    \\}}
+;
+
 const gitignore_template =
     \\build/
     \\compile_commands.json
@@ -106,6 +165,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     var base: ?[]const u8 = null;
     var configure = true;
     var no_project = false;
+    var with_test = false;
     while (args.next()) |arg| {
         if (Args.isHelp(arg)) {
             ctx.print("{s}", .{usage});
@@ -114,6 +174,8 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             configure = false;
         } else if (std.mem.eql(u8, arg, "--no-project")) {
             no_project = true;
+        } else if (std.mem.eql(u8, arg, "--test")) {
+            with_test = true;
         } else if (try args.value(ctx, arg, &.{"-C"})) |v| {
             base = v;
         } else if (std.mem.startsWith(u8, arg, "-")) {
@@ -126,7 +188,8 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             dir = arg;
         }
     }
-    if (no_project) return singleFile(ctx, dir, base, configure);
+    if (with_test and !no_project) return ctx.usage("--test goes with --no-project: a project has tests/ already", .{});
+    if (no_project) return singleFile(ctx, dir, base, configure, with_test);
     // -C as in the other commands and in git and make: an absolute directory
     // is not moved under it.
     const root = if (dir) |d|
@@ -218,14 +281,14 @@ fn configureHost(ctx: *Ctx, root: []const u8, folder: ?files.Folder) Ctx.Error!u
         return 1;
     }
     // A configure that worked may still have written none to export.
-    const compdb = ctx.join(&.{ root, "compile_commands.json" });
+    const compdb = inFolder(ctx, root, "compile_commands.json");
     if (ctx.exists(compdb)) ctx.print("    created  {s}\n", .{compdb});
     return 0;
 }
 
 /// `dino init --no-project [file]`: one source file, the editor's config files
 /// if no folder above has them, and compile_commands.json for the folder.
-fn singleFile(ctx: *Ctx, arg: ?[]const u8, base: ?[]const u8, configure: bool) Ctx.Error!u8 {
+fn singleFile(ctx: *Ctx, arg: ?[]const u8, base: ?[]const u8, configure: bool, with_test: bool) Ctx.Error!u8 {
     const given = arg orelse "main.c";
     var path = if (base != null and !std.fs.path.isAbsolute(given)) ctx.join(&.{ base.?, given }) else given;
     if (std.mem.endsWith(u8, path, "/") or std.mem.endsWith(u8, path, std.fs.path.sep_str) or isDirectory(ctx, path)) {
@@ -241,6 +304,11 @@ fn singleFile(ctx: *Ctx, arg: ?[]const u8, base: ?[]const u8, configure: bool) C
     if (files.isReserved(name)) {
         return ctx.usage("'{s}' can't be a program name: CMake or dino already has a target by that name; pick another file name", .{name});
     }
+    const ext = std.fs.path.extension(file);
+    const test_file = ctx.sprint("{s}_test{s}", .{ stem, ext });
+    if (with_test and (std.mem.startsWith(u8, stem, "test_") or std.mem.endsWith(u8, stem, "_test"))) {
+        return ctx.usage("{s} is a test file already; --test writes the test for a program", .{file});
+    }
     const folder = std.fs.path.dirname(path) orelse ".";
     if (ctx.exists(ctx.join(&.{ folder, "CMakeLists.txt" }))) {
         return ctx.fail("{s} has a CMakeLists.txt, so it's a project: add the file to its sources, or use another folder", .{if (std.mem.eql(u8, folder, ".")) "this folder" else folder});
@@ -254,7 +322,14 @@ fn singleFile(ctx: *Ctx, arg: ?[]const u8, base: ?[]const u8, configure: bool) C
         return ctx.fail("{s} is inside the project in {s}: add the file to that project, or use a folder outside it", .{ if (std.mem.eql(u8, folder, ".")) "this folder" else folder, root });
     }
     cwd.createDirPath(ctx.io, folder) catch |e| return ctx.fail("creating {s}: {t}", .{ folder, e });
-    try create(ctx, path, ctx.sprint(main_template, .{name}));
+    const source = if (with_test) ctx.sprint(testable_main_template, .{name}) else ctx.sprint(main_template, .{name});
+    const new_source = try create(ctx, path, source);
+    if (with_test) {
+        const group = identifier(ctx.arena, stem);
+        // Only a file written just now is known to have greeting().
+        const body = if (new_source) ctx.sprint(greeting_test, .{ group, name }) else ctx.sprint(placeholder_test, .{ group, file });
+        _ = try create(ctx, inFolder(ctx, folder, test_file), ctx.sprint(single_test_template, .{ file, body }));
+    }
 
     // clang-format and clang-tidy use the nearest one up the tree, so one
     // written here would hide a repository's own.
@@ -262,7 +337,7 @@ fn singleFile(ctx: *Ctx, arg: ?[]const u8, base: ?[]const u8, configure: bool) C
         if (nearest(ctx, abs, config[0])) |found| {
             ctx.print("    uses     {s}\n", .{found});
         } else {
-            try create(ctx, ctx.join(&.{ folder, config[0] }), config[1]);
+            _ = try create(ctx, inFolder(ctx, folder, config[0]), config[1]);
         }
     }
 
@@ -277,8 +352,14 @@ fn singleFile(ctx: *Ctx, arg: ?[]const u8, base: ?[]const u8, configure: bool) C
     ctx.print("    dino run {s}        # build and run for this machine\n", .{shown});
     ctx.print("    dino run win64 {s}  # the same under wine\n", .{shown});
     ctx.print("    dino build --all {s}\n", .{shown});
+    if (with_test) ctx.print("    dino test {s}\n", .{inFolder(ctx, folder, test_file)});
     ctx.print("\nIf you use git, ignore build/ and compile_commands.json (and clangd's .cache/).\n", .{});
     return status;
+}
+
+/// A path to show: `name` in the current folder, not `./name`.
+fn inFolder(ctx: *Ctx, folder: []const u8, name: []const u8) []const u8 {
+    return if (std.mem.eql(u8, folder, ".")) name else ctx.join(&.{ folder, name });
 }
 
 fn isDirectory(ctx: *Ctx, path: []const u8) bool {
@@ -296,16 +377,36 @@ fn nearest(ctx: *Ctx, dir: []const u8, name: []const u8) ?[]const u8 {
     return null;
 }
 
-/// Writes a new file; one that exists is left as it is.
-fn create(ctx: *Ctx, dest: []const u8, data: []const u8) Ctx.Error!void {
+/// Writes a new file; one that exists is left as it is. True when written.
+fn create(ctx: *Ctx, dest: []const u8, data: []const u8) Ctx.Error!bool {
     Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = dest, .data = data, .flags = .{ .exclusive = true } }) catch |e| switch (e) {
         error.PathAlreadyExists => {
             ctx.print("    exists   {s}\n", .{dest});
-            return;
+            return false;
         },
         else => return ctx.fail("writing {s}: {t}", .{ dest, e }),
     };
     ctx.print("    created  {s}\n", .{dest});
+    return true;
+}
+
+/// A C identifier for UTEST's group name: what files.targetName keeps but a
+/// name can't hold (`-`) becomes `_`, and a leading digit gets one before it.
+fn identifier(arena: std.mem.Allocator, stem: []const u8) []const u8 {
+    var out: std.ArrayList(u8) = .empty;
+    if (stem.len == 0 or std.ascii.isDigit(stem[0])) out.append(arena, '_') catch @panic("OOM");
+    for (stem) |c| out.append(arena, if (std.ascii.isAlphanumeric(c)) c else '_') catch @panic("OOM");
+    return out.items;
+}
+
+test identifier {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    try std.testing.expectEqualStrings("day01", identifier(a, "day01"));
+    try std.testing.expectEqualStrings("day_01", identifier(a, "day-01"));
+    try std.testing.expectEqualStrings("_01", identifier(a, "01"));
+    try std.testing.expectEqualStrings("day_1", identifier(a, "day 1"));
 }
 
 /// The directory name as a target: files.targetName. CMake would also take
