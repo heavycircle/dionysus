@@ -135,6 +135,7 @@ test {
     _ = @import("Ctx.zig");
     _ = @import("cmake.zig");
     _ = @import("compdb.zig");
+    _ = @import("files.zig");
     _ = @import("libraries.zig");
     _ = @import("sdk_cache.zig");
     _ = @import("targets.zig");

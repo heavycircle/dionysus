@@ -8,15 +8,21 @@ const sdk_cache = @import("../sdk_cache.zig");
 const prebuilt = @import("../prebuilt.zig");
 const libraries = @import("../libraries.zig");
 const targets = @import("../targets.zig");
+const files = @import("../files.zig");
 const Target = targets.Target;
 
 pub const usage =
-    \\Usage: dino build [targets...] [options] [-- cmake-args...]
+    \\Usage: dino build [targets...] [files...] [options] [-- cmake-args...]
     \\
     \\Configure and build the CMake project in the current directory with the
     \\dino toolchain. Output goes to build/<target>/. With no target, builds for
     \\the host. Test executables (dino_test()) are left out; `dino test`
     \\builds them.
+    \\
+    \\Without a CMakeLists.txt, every C or C++ file in the folder (.c, .cc, .cpp,
+    \\.cxx) is a program of its own, named after the file: `dino build day01.c`
+    \\builds build/<target>/day01, and with no file every program in the folder
+    \\is built. Files named test_*.c or *_test.c are tests, for `dino test`.
     \\
     \\Options:
     \\    --all               Build every known target (see `dino targets`)
@@ -34,6 +40,10 @@ pub const usage =
 
 pub const Options = struct {
     project: []const u8 = ".",
+    /// -C was given; a file argument names its folder instead.
+    project_given: bool = false,
+    /// Single-file mode: the folder and its generated project (cli/files.zig).
+    folder: ?files.Folder = null,
     targets: []const Target = &.{},
     mode: cmake.Mode = .release,
     /// --debug or --release was given, not just defaulted.
@@ -57,6 +67,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     var args: Args = .{ .items = raw };
     var opts: Options = .{};
     var names: std.ArrayList([]const u8) = .empty;
+    var file_args: std.ArrayList([]const u8) = .empty;
     var all = false;
     while (args.next()) |arg| {
         if (Args.isHelp(arg)) {
@@ -70,12 +81,19 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             continue;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return ctx.usage("unknown option '{s}'\n\n{s}", .{ arg, usage });
+        } else if (files.isSource(arg)) {
+            file_args.append(ctx.arena, arg) catch @panic("OOM");
         } else {
             names.append(ctx.arena, arg) catch @panic("OOM");
         }
     }
     if (all and names.items.len != 0) return ctx.usage("--all cannot be combined with explicit targets", .{});
     opts.targets = if (all) &targets.known else try resolveTargets(ctx, names.items);
+    if (try files.resolve(ctx, opts.project, opts.project_given, file_args.items)) |sel| {
+        useFolder(&opts, sel);
+        // Named files only; with none, the whole folder, as for a project.
+        opts.run.build_targets = files.names(ctx, sel.chosen);
+    }
 
     const results = try buildTargets(ctx, opts);
     if (ctx.interruptedCode()) |code| return code;
@@ -106,10 +124,18 @@ pub fn parseCommon(ctx: *Ctx, args: *Args, arg: []const u8, opts: *Options) Ctx.
             return ctx.usage("invalid job count '{s}' (1 to {d})", .{ v, max_jobs });
     } else if (try args.value(ctx, arg, &.{"-C"})) |v| {
         opts.project = v;
+        opts.project_given = true;
     } else {
         return false;
     }
     return true;
+}
+
+/// Single-file mode for the commands: the folder is the project directory,
+/// for build/ and compile_commands.json.
+pub fn useFolder(opts: *Options, sel: files.Selection) void {
+    opts.folder = sel.folder;
+    opts.project = sel.folder.dir;
 }
 
 pub fn resolveTargets(ctx: *Ctx, names: []const []const u8) Ctx.Error![]const Target {
@@ -159,6 +185,8 @@ pub fn buildTargets(ctx: *Ctx, opts: Options) Ctx.Error![]const Result {
         for (result.executables) |exe| {
             // Left out of the build (EXCLUDE_FROM_ALL).
             if (!exe.built or (exe.is_test and !opts.run.tests)) continue;
+            // Built before, but not by this command.
+            if (opts.run.build_targets.len != 0 and !contains(opts.run.build_targets, exe.name)) continue;
             ctx.print("    {s} ({s})\n", .{ exe.path, size(ctx, exe.path) });
         }
     }
@@ -179,17 +207,19 @@ const Project = struct { source_dir: []const u8, sdk: []const u8, zig: []const u
 
 fn setup(ctx: *Ctx, opts: Options) Ctx.Error!Project {
     try requireTools(ctx);
-    if (!ctx.exists(ctx.join(&.{ opts.project, "CMakeLists.txt" }))) {
-        return ctx.fail("no CMakeLists.txt in '{s}' (create one with `dino init`)", .{opts.project});
-    }
-    const source_dir = Io.Dir.cwd().realPathFileAlloc(ctx.io, opts.project, ctx.arena) catch |e|
-        return ctx.fail("resolving project directory '{s}': {t}", .{ opts.project, e });
+    const source_dir = if (opts.folder) |f| f.project else blk: {
+        if (!ctx.exists(ctx.join(&.{ opts.project, "CMakeLists.txt" }))) {
+            return ctx.fail("no CMakeLists.txt and no C or C++ files in '{s}' (create a project with `dino init`, or a single file with `dino init --no-project`)", .{opts.project});
+        }
+        break :blk Io.Dir.cwd().realPathFileAlloc(ctx.io, opts.project, ctx.arena) catch |e|
+            return ctx.fail("resolving project directory '{s}': {t}", .{ opts.project, e });
+    };
     return .{ .source_dir = source_dir, .sdk = try sdk_cache.path(ctx), .zig = zigVersion(ctx), .libraries = try libraries.resolve(ctx) };
 }
 
 /// One process start per command; "" if zig can't say, which only means a
 /// later zig that can will start the targets over once.
-fn zigVersion(ctx: *Ctx) []const u8 {
+pub fn zigVersion(ctx: *Ctx) []const u8 {
     const result = std.process.run(ctx.arena, ctx.io, .{
         .argv = &.{ "zig", "version" },
         .stdout_limit = .limited(4096),
@@ -208,7 +238,9 @@ fn config(ctx: *Ctx, opts: Options, project: Project, target: Target) Ctx.Error!
         .sdk = project.sdk,
         .zig = project.zig,
         // Built for Debug or Release only.
-        .prebuilt = if (build_type.len != 0) "" else try prebuilt.dir(ctx, project.sdk, project.zig, target, opts.mode),
+        // Single-file mode always shares one SDK build per target: a folder a
+        // day would otherwise compile it again for each.
+        .prebuilt = if (build_type.len != 0) "" else try prebuilt.dir(ctx, project.sdk, project.zig, target, opts.mode, opts.folder != null),
         .libraries = project.libraries,
         .target = target,
         .mode = opts.mode,
@@ -257,6 +289,13 @@ fn requireTools(ctx: *Ctx) Ctx.Error!void {
 }
 
 /// clangd and similar tools look for compile_commands.json at the project root.
+fn contains(list: []const []const u8, item: []const u8) bool {
+    for (list) |x| {
+        if (std.mem.eql(u8, x, item)) return true;
+    }
+    return false;
+}
+
 /// Which target's compile database the editor gets: the host's when it's among
 /// them (`--all` starts with arm), else the first named.
 fn editorTarget(list: []const Target) usize {

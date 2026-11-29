@@ -26,11 +26,12 @@ pub fn describe(ctx: *Ctx, sdk: []const u8) []const u8 {
 }
 
 /// The prebuilt SDK for this target and mode, built first if needed; "" for
-/// the source build: not asked for, DINO_SDK_PATH (a working tree changes
+/// the source build: not asked for (DINO_SDK_PREBUILT=1, or `force` from
+/// single-file mode), DINO_SDK_PATH (a working tree changes
 /// without its version changing), the dynamic --memcheck build, or when it
 /// couldn't be built, which is a warning rather than a failure.
-pub fn dir(ctx: *Ctx, sdk: []const u8, zig: []const u8, target: Target, mode: cmake.Mode) Ctx.Error![]const u8 {
-    if (!enabled(ctx) or zig.len == 0) return "";
+pub fn dir(ctx: *Ctx, sdk: []const u8, zig: []const u8, target: Target, mode: cmake.Mode, force: bool) Ctx.Error![]const u8 {
+    if (!(enabled(ctx) or force) or zig.len == 0) return "";
     if (ctx.env.get("DINO_SDK_PATH")) |p| if (p.len != 0) return "";
     if (std.mem.eql(u8, target.triple, targets.memcheck.triple)) return "";
 

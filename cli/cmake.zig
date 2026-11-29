@@ -172,6 +172,10 @@ pub const RunOptions = struct {
     /// Build the dino_test() executables too, which `all` leaves out
     /// (cmake/Dino.cmake): `dino test` does, `dino build` and `dino run` don't.
     tests: bool = false,
+    /// Build only these targets, in place of `all` (and the tests): single-file
+    /// mode builds the files named, so another file that doesn't compile yet
+    /// can't stop them (cli/files.zig).
+    build_targets: []const []const u8 = &.{},
 };
 
 pub fn configure(ctx: *Ctx, cfg: Config, opts: RunOptions) Ctx.Error!bool {
@@ -252,7 +256,12 @@ pub fn build(ctx: *Ctx, cfg: Config, opts: RunOptions) Ctx.Error!bool {
     const jobs = opts.jobs orelse @as(u32, @intCast(std.Thread.getCpuCount() catch 1));
     var argv: std.ArrayList([]const u8) = .empty;
     argv.appendSlice(ctx.arena, &.{ "cmake", "--build", cfg.build_dir, "--parallel", ctx.sprint("{d}", .{jobs}) }) catch @panic("OOM");
-    if (opts.tests) argv.appendSlice(ctx.arena, &.{ "--target", "all", tests_target }) catch @panic("OOM");
+    if (opts.build_targets.len != 0) {
+        argv.append(ctx.arena, "--target") catch @panic("OOM");
+        argv.appendSlice(ctx.arena, opts.build_targets) catch @panic("OOM");
+    } else if (opts.tests) {
+        argv.appendSlice(ctx.arena, &.{ "--target", "all", tests_target }) catch @panic("OOM");
+    }
     if (opts.verbose) {
         argv.append(ctx.arena, "--verbose") catch @panic("OOM");
         ctx.print("$ {s}\n", .{commandLine(ctx, argv.items)});

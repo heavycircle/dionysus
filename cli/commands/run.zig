@@ -4,13 +4,18 @@ const Args = @import("../Args.zig");
 const cmake = @import("../cmake.zig");
 const targets = @import("../targets.zig");
 const build = @import("build.zig");
+const files = @import("../files.zig");
 
 pub const usage =
-    \\Usage: dino run [target] [options] [-- program-args...]
+    \\Usage: dino run [target] [file] [options] [-- program-args...]
     \\
     \\Build the project for one target, then run its executable. Binaries for
     \\other architectures run under qemu user-mode emulation; Windows binaries
     \\run under wine on Linux. Exits with the program's exit code.
+    \\
+    \\Without a CMakeLists.txt, a C or C++ file is a program of its own:
+    \\`dino run day01.c < input.txt` builds and runs just that file, and in a
+    \\folder with one such file, `dino run` runs it. See `dino help build`.
     \\
     \\Options:
     \\    --exe <name>        Executable to run when the project defines several
@@ -28,6 +33,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     var args: Args = .{ .items = raw };
     var opts: build.Options = .{};
     var target_name: ?[]const u8 = null;
+    var file_args: std.ArrayList([]const u8) = .empty;
     var exe_name: ?[]const u8 = null;
     var no_build = false;
     var program_args: []const []const u8 = &.{};
@@ -45,6 +51,9 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             continue;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return ctx.usage("unknown option '{s}'\n\n{s}", .{ arg, usage });
+        } else if (files.isSource(arg)) {
+            if (file_args.items.len != 0) return ctx.usage("`dino run` runs one file", .{});
+            file_args.append(ctx.arena, arg) catch @panic("OOM");
         } else if (target_name != null) {
             return ctx.usage("`dino run` takes a single target", .{});
         } else {
@@ -53,6 +62,14 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     }
     opts.targets = try build.resolveTargets(ctx, if (target_name) |n| &.{n} else &.{});
     const target = opts.targets[0];
+    if (file_args.items.len != 0 and exe_name != null) return ctx.usage("--exe can't be combined with a file", .{});
+    if (try files.resolve(ctx, opts.project, opts.project_given, file_args.items)) |sel| {
+        const program = if (sel.chosen.len == 1) sel.chosen[0] else try onlyProgram(ctx, sel.folder, exe_name);
+        build.useFolder(&opts, sel);
+        // Just this one, so another file in the folder can't stop it.
+        opts.run.build_targets = ctx.arena.dupe([]const u8, &.{program.name}) catch @panic("OOM");
+        exe_name = program.name;
+    }
     // Before building: a first build of a target can take a minute.
     const runner = try targets.requireRunner(ctx, target, "binaries");
     // A test is left out of the default build; one asked for by name has to
@@ -82,6 +99,24 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     argv.append(ctx.arena, exe.path) catch @panic("OOM");
     argv.appendSlice(ctx.arena, program_args) catch @panic("OOM");
     return ctx.exitWithLastStatus(try ctx.exec(argv.items, .{ .env = env }));
+}
+
+/// The program to run when no file was named: --exe's, or the folder's only
+/// one. Decided before building, so a folder of several programs doesn't
+/// build them all only to ask which.
+fn onlyProgram(ctx: *Ctx, folder: files.Folder, exe_name: ?[]const u8) Ctx.Error!files.Program {
+    if (exe_name) |n| {
+        for (folder.programs) |p| {
+            if (std.mem.eql(u8, p.name, n)) return p;
+        }
+        return ctx.fail("no program named '{s}' in {s}; available: {s}", .{ n, files.where(folder), files.fileList(ctx, folder.programs) });
+    }
+    const programs = folder.nonTests(ctx);
+    return switch (programs.len) {
+        0 => ctx.fail("{s} has no program to run, only tests (run them with `dino test`)", .{files.where(folder)}),
+        1 => programs[0],
+        else => ctx.fail("{s} has several programs ({s}); name one: `dino run {s}`", .{ files.where(folder), files.fileList(ctx, programs), files.shown(ctx, folder, programs[0].file) }),
+    };
 }
 
 fn existingExecutables(ctx: *Ctx, opts: build.Options) Ctx.Error![]const cmake.Executable {

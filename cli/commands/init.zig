@@ -5,10 +5,12 @@ const Args = @import("../Args.zig");
 const build = @import("build.zig");
 const cmake = @import("../cmake.zig");
 const targets = @import("../targets.zig");
+const files = @import("../files.zig");
 const templates = @import("templates");
 
 pub const usage =
     \\Usage: dino init [directory] [options]
+    \\       dino init --no-project [file] [options]
     \\
     \\Create a new dino project in <directory> (default: the current directory).
     \\Existing files are never overwritten. The project is named after the
@@ -29,7 +31,15 @@ pub const usage =
     \\                           project for this machine so it exists before the
     \\                           first build
     \\
+    \\With --no-project, writes a single source file instead (default: main.c;
+    \\.c is added to a name without an extension, and a missing folder is
+    \\created), for `dino run main.c` and the rest of single-file mode (see
+    \\`dino help build`). .clang-format and .clang-tidy are added only when the
+    \\folder and the folders above it have none, and compile_commands.json
+    \\covers every C and C++ file in the folder.
+    \\
     \\Options:
+    \\    --no-project        Write a single source file, not a project
     \\    --no-configure      Only write the files; don't run CMake
     \\    -C <dir>            Work from <dir>: <directory> is relative to it
     \\    -h, --help          Show this message
@@ -95,24 +105,28 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     var dir: ?[]const u8 = null;
     var base: ?[]const u8 = null;
     var configure = true;
+    var no_project = false;
     while (args.next()) |arg| {
         if (Args.isHelp(arg)) {
             ctx.print("{s}", .{usage});
             return 0;
         } else if (std.mem.eql(u8, arg, "--no-configure")) {
             configure = false;
+        } else if (std.mem.eql(u8, arg, "--no-project")) {
+            no_project = true;
         } else if (try args.value(ctx, arg, &.{"-C"})) |v| {
             base = v;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return ctx.usage("unknown option '{s}'\n\n{s}", .{ arg, usage });
         } else if (dir != null) {
-            return ctx.usage("`dino init` takes a single directory", .{});
+            return ctx.usage("`dino init` takes a single directory (or with --no-project, a single file)", .{});
         } else if (arg.len == 0) {
             return ctx.usage("the directory for `dino init` is empty", .{});
         } else {
             dir = arg;
         }
     }
+    if (no_project) return singleFile(ctx, dir, base, configure);
     // -C as in the other commands and in git and make: an absolute directory
     // is not moved under it.
     const root = if (dir) |d|
@@ -141,7 +155,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         }
     }
 
-    const files = [_]struct { path: []const u8, data: []const u8, source: bool = false }{
+    const outputs = [_]struct { path: []const u8, data: []const u8, source: bool = false }{
         .{ .path = "CMakeLists.txt", .data = ctx.sprint(cmake_template, .{name}) },
         .{ .path = "src/main.c", .data = ctx.sprint(main_template, .{name}), .source = true },
         .{ .path = "tests/test_main.c", .data = ctx.sprint(test_template, .{}), .source = true },
@@ -149,7 +163,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         .{ .path = ".clang-format", .data = templates.clang_format },
         .{ .path = ".clang-tidy", .data = templates.clang_tidy },
     };
-    for (files) |file| {
+    for (outputs) |file| {
         const dest = ctx.join(&.{ root, file.path });
         if (ctx.exists(dest)) {
             ctx.print("    exists   {s}\n", .{dest});
@@ -171,7 +185,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         ctx.print("    created  {s}\n", .{dest});
     }
 
-    const status: u8 = if (configure) try configureHost(ctx, root) else 0;
+    const status: u8 = if (configure) try configureHost(ctx, root, null) else 0;
 
     ctx.print("\nNext:\n", .{});
     if (!std.mem.eql(u8, root, ".")) ctx.print("    {s}\n", .{cmake.commandLine(ctx, &.{ "cd", root })});
@@ -184,7 +198,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
 
 /// A missing toolchain only skips this step: the files are still a valid
 /// project, and `dino build` reports the missing tool when it's needed.
-fn configureHost(ctx: *Ctx, root: []const u8) Ctx.Error!u8 {
+fn configureHost(ctx: *Ctx, root: []const u8, folder: ?files.Folder) Ctx.Error!u8 {
     for (build.required_tools) |tool| {
         if (ctx.findProgram(tool) == null) {
             ctx.warn("{s} not found, skipping configure; compile_commands.json appears after the first `dino build`", .{tool});
@@ -198,7 +212,7 @@ fn configureHost(ctx: *Ctx, root: []const u8) Ctx.Error!u8 {
     ctx.step("configuring for {s} ({s})", .{ host.name, host.triple });
     // An error it has already reported (a bad DINO_LIBRARY_PATH entry, say)
     // is the same outcome: the project is there, the configure step isn't.
-    const configured = build.configureOnly(ctx, .{ .project = root, .targets = &.{host} }) catch false;
+    const configured = build.configureOnly(ctx, .{ .project = root, .targets = &.{host}, .folder = folder }) catch false;
     if (!configured) {
         ctx.errorMessage("files were created, but configuring failed (see above)", .{});
         return 1;
@@ -209,36 +223,95 @@ fn configureHost(ctx: *Ctx, root: []const u8) Ctx.Error!u8 {
     return 0;
 }
 
-/// Letters, digits, `_` and `-` are kept; anything else in the directory name
-/// becomes `_`. CMake would also take `.` and `+` in a target name, but the
-/// name is the program's file name too.
-fn projectName(arena: std.mem.Allocator, base: []const u8) []const u8 {
-    if (base.len == 0) return "app";
-    const name = arena.dupe(u8, base) catch @panic("OOM");
-    for (name) |*c| {
-        if (!std.ascii.isAlphanumeric(c.*) and c.* != '_' and c.* != '-') c.* = '_';
+/// `dino init --no-project [file]`: one source file, the editor's config files
+/// if no folder above has them, and compile_commands.json for the folder.
+fn singleFile(ctx: *Ctx, arg: ?[]const u8, base: ?[]const u8, configure: bool) Ctx.Error!u8 {
+    const given = arg orelse "main.c";
+    var path = if (base != null and !std.fs.path.isAbsolute(given)) ctx.join(&.{ base.?, given }) else given;
+    if (std.mem.endsWith(u8, path, "/") or std.mem.endsWith(u8, path, std.fs.path.sep_str) or isDirectory(ctx, path)) {
+        path = ctx.join(&.{ path, "main.c" });
+    } else if (std.fs.path.extension(std.fs.path.basename(path)).len == 0) {
+        path = ctx.sprint("{s}.c", .{path});
+    } else if (!files.isSource(path)) {
+        return ctx.usage("'{s}' isn't a C or C++ file (.c, .cc, .cpp or .cxx)", .{given});
     }
-    return name;
+    const file = std.fs.path.basename(path);
+    const stem = file[0 .. file.len - std.fs.path.extension(file).len];
+    const name = files.targetName(ctx.arena, stem);
+    if (files.isReserved(name)) {
+        return ctx.usage("'{s}' can't be a program name: CMake or dino already has a target by that name; pick another file name", .{name});
+    }
+    const folder = std.fs.path.dirname(path) orelse ".";
+    if (ctx.exists(ctx.join(&.{ folder, "CMakeLists.txt" }))) {
+        return ctx.fail("{s} has a CMakeLists.txt, so it's a project: add the file to its sources, or use another folder", .{if (std.mem.eql(u8, folder, ".")) "this folder" else folder});
+    }
+    const cwd = Io.Dir.cwd();
+    cwd.createDirPath(ctx.io, folder) catch |e| return ctx.fail("creating {s}: {t}", .{ folder, e });
+    try create(ctx, path, ctx.sprint(main_template, .{name}));
+
+    // clang-format and clang-tidy use the nearest one up the tree, so one
+    // written here would hide a repository's own.
+    const abs = cwd.realPathFileAlloc(ctx.io, folder, ctx.arena) catch |e|
+        return ctx.fail("resolving {s}: {t}", .{ folder, e });
+    for ([_]struct { []const u8, []const u8 }{ .{ ".clang-format", templates.clang_format }, .{ ".clang-tidy", templates.clang_tidy } }) |config| {
+        if (nearest(ctx, abs, config[0])) |found| {
+            ctx.print("    uses     {s}\n", .{found});
+        } else {
+            try create(ctx, ctx.join(&.{ folder, config[0] }), config[1]);
+        }
+    }
+
+    var status: u8 = 0;
+    if (configure) {
+        const sel = try files.resolve(ctx, folder, false, &.{});
+        status = try configureHost(ctx, folder, if (sel) |s| s.folder else null);
+    }
+
+    const shown = if (std.mem.eql(u8, folder, ".")) file else path;
+    ctx.print("\nNext:\n", .{});
+    ctx.print("    dino run {s}        # build and run for this machine\n", .{shown});
+    ctx.print("    dino run win64 {s}  # the same under wine\n", .{shown});
+    ctx.print("    dino build --all {s}\n", .{shown});
+    ctx.print("\nIf you use git, ignore build/ and compile_commands.json (and clangd's .cache/).\n", .{});
+    return status;
 }
 
-/// Targets CMake defines itself (see policy CMP0037), the test target the
-/// generated CMakeLists.txt adds, the SDK's dino_ namespace, and the
-/// directories CMake, CTest and Dino.cmake make in build/<target>/, where the
-/// program of the same name would have to go.
-const reserved = [_][]const u8{
-    "all",        "clean",          "help",       "install",       "test",
-    "package",    "package_source", "edit_cache", "rebuild_cache", "ALL_BUILD",
-    "ZERO_CHECK", "RUN_TESTS",      "INSTALL",    "PACKAGE",       "list_install_components",
-    "preinstall", "test_main",      "CMakeFiles", "Testing",       "_dino",
-    "_dino_libs",
-};
+fn isDirectory(ctx: *Ctx, path: []const u8) bool {
+    const stat = Io.Dir.cwd().statFile(ctx.io, path, .{}) catch return false;
+    return stat.kind == .directory;
+}
 
-fn isReserved(name: []const u8) bool {
-    if (std.mem.startsWith(u8, name, "dino_")) return true;
-    for (reserved) |r| {
-        if (std.mem.eql(u8, name, r)) return true;
+/// `name` in `dir` or the closest folder above it that has one.
+fn nearest(ctx: *Ctx, dir: []const u8, name: []const u8) ?[]const u8 {
+    var current: ?[]const u8 = dir;
+    while (current) |d| : (current = std.fs.path.dirname(d)) {
+        const candidate = ctx.join(&.{ d, name });
+        if (ctx.exists(candidate)) return candidate;
     }
-    return false;
+    return null;
+}
+
+/// Writes a new file; one that exists is left as it is.
+fn create(ctx: *Ctx, dest: []const u8, data: []const u8) Ctx.Error!void {
+    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = dest, .data = data, .flags = .{ .exclusive = true } }) catch |e| switch (e) {
+        error.PathAlreadyExists => {
+            ctx.print("    exists   {s}\n", .{dest});
+            return;
+        },
+        else => return ctx.fail("writing {s}: {t}", .{ dest, e }),
+    };
+    ctx.print("    created  {s}\n", .{dest});
+}
+
+/// The directory name as a target: files.targetName. CMake would also take
+/// `.` and `+` in a target name, but the name is the program's file name too.
+fn projectName(arena: std.mem.Allocator, base: []const u8) []const u8 {
+    return files.targetName(arena, base);
+}
+
+/// files.reserved, and the test target the generated CMakeLists.txt adds.
+fn isReserved(name: []const u8) bool {
+    return files.isReserved(name) or std.mem.eql(u8, name, "test_main");
 }
 
 test isReserved {
@@ -247,6 +320,7 @@ test isReserved {
     try std.testing.expect(isReserved("ZERO_CHECK"));
     try std.testing.expect(isReserved("preinstall"));
     try std.testing.expect(isReserved("_dino_libs"));
+    try std.testing.expect(isReserved("test_main"));
     try std.testing.expect(!isReserved("testing"));
     try std.testing.expect(!isReserved("dino"));
 }
