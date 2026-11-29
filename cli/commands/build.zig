@@ -317,7 +317,7 @@ fn size(ctx: *Ctx, path: []const u8) []const u8 {
     return formatSize(ctx.arena, stat.size);
 }
 
-fn formatSize(arena: std.mem.Allocator, bytes: u64) []const u8 {
+pub fn formatSize(arena: std.mem.Allocator, bytes: u64) []const u8 {
     if (bytes < 1024) return std.fmt.allocPrint(arena, "{d} B", .{bytes}) catch @panic("OOM");
     const kib = @as(f64, @floatFromInt(bytes)) / 1024.0;
     if (kib < 1024) return std.fmt.allocPrint(arena, "{d:.1} KiB", .{kib}) catch @panic("OOM");

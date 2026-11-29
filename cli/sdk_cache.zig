@@ -12,11 +12,16 @@ const marker = ".dino-sdk";
 /// Absolute path of the SDK to build against.
 pub fn path(ctx: *Ctx) Ctx.Error![]const u8 {
     if (overridden(ctx)) return checkOverride(ctx, ctx.env.get("DINO_SDK_PATH").?);
-    const dir = ctx.join(&.{ try home(ctx), "sdk", ctx.sprint("{s}-{s}", .{ build_options.sdk_version, &contentHash() }) });
+    const dir = ctx.join(&.{ try home(ctx), "sdk", currentName(ctx) });
     if (!ctx.exists(ctx.join(&.{ dir, marker }))) try unpack(ctx, dir);
     // CMake resolves a relative CMAKE_TOOLCHAIN_FILE against the build directory.
     return Io.Dir.cwd().realPathFileAlloc(ctx.io, dir, ctx.arena) catch |e|
         ctx.fail("resolving SDK path {s}: {t}", .{ dir, e });
+}
+
+/// This dino's SDK copy under sdk/ in the cache: its version and content hash.
+pub fn currentName(ctx: *Ctx) []const u8 {
+    return ctx.sprint("{s}-{s}", .{ build_options.sdk_version, &contentHash() });
 }
 
 /// Root of dino's per-user state: $DINO_HOME, else the platform cache directory.

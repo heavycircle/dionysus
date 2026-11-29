@@ -4,6 +4,8 @@ const Ctx = @import("../Ctx.zig");
 const Args = @import("../Args.zig");
 const sdk_cache = @import("../sdk_cache.zig");
 const prebuilt = @import("../prebuilt.zig");
+const build = @import("build.zig");
+const cache = @import("cache.zig");
 const libraries = @import("../libraries.zig");
 const targets = @import("../targets.zig");
 
@@ -83,6 +85,9 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             report(ctx, true, "sdk", sdk);
         }
         report(ctx, true, "prebuilt", prebuilt.describe(ctx, sdk));
+        if (sdk_cache.home(ctx)) |home| {
+            report(ctx, true, "cache", ctx.sprint("{s} ({s}; `dino cache` shows what's in it)", .{ home, build.formatSize(ctx.arena, cache.size(ctx, home)) }));
+        } else |_| {}
     } else |_| {
         problems += 1;
     }

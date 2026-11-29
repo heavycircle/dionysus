@@ -17,6 +17,7 @@ const commands = [_]Command{
     command("targets", "List supported targets", @import("commands/targets.zig")),
     command("doctor", "Check that required tools are installed", @import("commands/doctor.zig")),
     command("clean", "Remove build directories", @import("commands/clean.zig")),
+    command("cache", "Show or clean dino's cache", @import("commands/cache.zig")),
 };
 
 const help_usage =
@@ -141,6 +142,7 @@ test {
     _ = @import("targets.zig");
     _ = @import("version.zig");
     _ = @import("commands/build.zig");
+    _ = @import("commands/cache.zig");
     _ = @import("commands/doctor.zig");
     _ = @import("commands/init.zig");
     _ = @import("commands/test.zig");

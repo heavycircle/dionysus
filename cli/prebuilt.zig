@@ -47,7 +47,7 @@ pub fn dir(ctx: *Ctx, sdk: []const u8, zig: []const u8, target: Target, mode: cm
 }
 
 /// A zig version as one path component.
-fn safe(ctx: *Ctx, version: []const u8) []const u8 {
+pub fn safe(ctx: *Ctx, version: []const u8) []const u8 {
     const copy = ctx.arena.dupe(u8, version) catch @panic("OOM");
     for (copy) |*c| {
         if (!std.ascii.isAlphanumeric(c.*) and std.mem.indexOfScalar(u8, ".+-_", c.*) == null) c.* = '_';
