@@ -99,6 +99,9 @@ pub fn resolve(ctx: *Ctx, project: []const u8, project_given: bool, file_args: [
         if (ctx.exists(ctx.join(&.{ project, "CMakeLists.txt" }))) return null;
         const folder = try scan(ctx, project);
         if (folder.programs.len == 0 and folder.skipped.len == 0) return null;
+        if (enclosingProject(ctx, folder.abs)) |root| {
+            return ctx.fail("{s} is inside the project in {s}: run dino there, or with -C", .{ where(folder), root });
+        }
         warnSkipped(ctx, folder);
         return .{ .folder = try writeProject(ctx, folder), .chosen = &.{} };
     }
@@ -115,6 +118,9 @@ pub fn resolve(ctx: *Ctx, project: []const u8, project_given: bool, file_args: [
     }
     if (ctx.exists(ctx.join(&.{ dir, "CMakeLists.txt" }))) {
         return ctx.fail("{s} has a CMakeLists.txt, so it's a project: leave out the file", .{if (std.mem.eql(u8, dir, ".")) "this folder" else dir});
+    }
+    if (enclosingProject(ctx, abs)) |root| {
+        return ctx.fail("{s} is inside the project in {s}: build that project, or move the file out of it", .{ file_args[0], root });
     }
     const folder = try scan(ctx, dir);
     var chosen: std.ArrayList(Program) = .empty;
@@ -133,6 +139,16 @@ pub fn resolve(ctx: *Ctx, project: []const u8, project_given: bool, file_args: [
         unreachable; // a source file in the folder is either a program or skipped
     }
     return .{ .folder = try writeProject(ctx, folder), .chosen = chosen.items };
+}
+
+/// The nearest folder above `abs` with a CMakeLists.txt: a project's src/
+/// is part of that project, not a folder of single files.
+pub fn enclosingProject(ctx: *Ctx, abs: []const u8) ?[]const u8 {
+    var current = std.fs.path.dirname(abs);
+    while (current) |d| : (current = std.fs.path.dirname(d)) {
+        if (ctx.exists(ctx.join(&.{ d, "CMakeLists.txt" }))) return d;
+    }
+    return null;
 }
 
 fn absolute(ctx: *Ctx, dir: []const u8) Ctx.Error![]const u8 {

@@ -246,13 +246,18 @@ fn singleFile(ctx: *Ctx, arg: ?[]const u8, base: ?[]const u8, configure: bool) C
         return ctx.fail("{s} has a CMakeLists.txt, so it's a project: add the file to its sources, or use another folder", .{if (std.mem.eql(u8, folder, ".")) "this folder" else folder});
     }
     const cwd = Io.Dir.cwd();
+    // Resolved before anything is created: the folder may not exist yet.
+    const here = cwd.realPathFileAlloc(ctx.io, ".", ctx.arena) catch |e|
+        return ctx.fail("resolving the current directory: {t}", .{e});
+    const abs = std.fs.path.resolve(ctx.arena, &.{ here, folder }) catch @panic("OOM");
+    if (files.enclosingProject(ctx, abs)) |root| {
+        return ctx.fail("{s} is inside the project in {s}: add the file to that project, or use a folder outside it", .{ if (std.mem.eql(u8, folder, ".")) "this folder" else folder, root });
+    }
     cwd.createDirPath(ctx.io, folder) catch |e| return ctx.fail("creating {s}: {t}", .{ folder, e });
     try create(ctx, path, ctx.sprint(main_template, .{name}));
 
     // clang-format and clang-tidy use the nearest one up the tree, so one
     // written here would hide a repository's own.
-    const abs = cwd.realPathFileAlloc(ctx.io, folder, ctx.arena) catch |e|
-        return ctx.fail("resolving {s}: {t}", .{ folder, e });
     for ([_]struct { []const u8, []const u8 }{ .{ ".clang-format", templates.clang_format }, .{ ".clang-tidy", templates.clang_tidy } }) |config| {
         if (nearest(ctx, abs, config[0])) |found| {
             ctx.print("    uses     {s}\n", .{found});
