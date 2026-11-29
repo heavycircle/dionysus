@@ -131,6 +131,7 @@ Linux targets every test also fails if it leaks memory. [Testing](testing.md) ha
 
 ## Next
 
+- [Single files](single-files.md): one-file programs without a project
 - [Building](building.md): targets, debug builds, running foreign binaries, passing arguments
 - [Projects](projects.md): more sources, directories, libraries and executables
 - [Editors](editors.md): clangd and clang-tidy

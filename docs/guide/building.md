@@ -179,6 +179,22 @@ dino build --all
 - **The SDK options** (`DINO_NO_AUTO_RUNTIME`, `DINO_NO_PLATFORM_WARNINGS`, `DINO_NO_LEAK_CHECK`) work the same either way: they change what a project links, not how the SDK is compiled.
 - **Your editor** no longer sees the SDK's sources in `compile_commands.json`, only your own; the SDK's headers are found as before.
 
+[Single files](single-files.md) always use the shared copy.
+
+## The cache
+
+`dino` keeps its state in one folder: `$DINO_HOME`, or by default `~/.cache/dino` (`%LOCALAPPDATA%\dino` on Windows). It holds the SDK, unpacked once per dino version; the shared SDK copies above, per zig version, target and build mode; and the generated projects of [single-file](single-files.md) folders. Your builds are not in it: they stay in each project's `build/`, which `dino clean` removes.
+
+```sh
+dino cache              # where it is, and the size of each part
+dino cache clean        # remove what nothing uses any more
+dino cache clean --all  # empty it
+```
+
+- **`dino cache clean`** removes the SDKs of other dino versions, the shared copies built with other zig versions, the projects of single-file folders that no longer exist, and what interrupted commands left behind (once it's an hour old, so another dino still at work keeps its own). What this dino uses stays, so nothing has to be rebuilt.
+- **`dino cache clean --all`** removes the SDKs and the generated projects; the next command unpacks the SDK again, and each folder's next build configures it again. Only dino's own folders in `$DINO_HOME` are removed, never other files there.
+- **`dino doctor`** shows the cache's size.
+
 ## Without dino
 
 `dino build` is a thin layer over CMake, and a project needs nothing from it at build time beyond

@@ -35,9 +35,13 @@ itself. Unset it to use the SDK built into `dino`.
 
 ## Building
 
-**``no CMakeLists.txt in '...' (create one with `dino init`)``**
+**``no CMakeLists.txt and no C or C++ files in '...' (create a project with `dino init`, or a single file with `dino init --no-project`)``**
 
-Run `dino` in the project directory, or pass `-C <dir>`.
+Run `dino` in the project directory, or pass `-C <dir>`. For a program of one file, name the file: `dino run main.c` (see [Single files](single-files.md)).
+
+**`src/main.c is inside the project in /path/to/project: build that project, or move the file out of it`**
+
+A project's folders are part of it, even those without a `CMakeLists.txt`, so a file there isn't built on its own. Run `dino build` in the project, or keep single files in a folder outside any project.
 
 **``unknown target 'x' (see `dino targets`)``**
 
@@ -96,6 +100,10 @@ start in a new prefix takes a while as it builds one. The Docker image avoids bo
 **`the project builds several executables; choose one with --exe (a, b)`**
 
 `dino run --exe a`.
+
+**``this folder has several programs (a.c, b.c); name one: `dino run a.c` ``**
+
+In a folder of single files, `dino run` with no file only works when there's one program; name the one to run.
 
 **``arm64 has not been built yet; run `dino build arm64` ``**
 
