@@ -81,6 +81,7 @@ Required:
   [ ok ] generator  ninja (/usr/bin/ninja)
   [ ok ] sdk        /home/you/.cache/dino/sdk/1.0.0-...
   [ ok ] prebuilt   off (DINO_SDK_PREBUILT=1 builds the SDK once per target, for every project)
+  [ ok ] cache      /home/you/.cache/dino (31.2 MiB; `dino cache` shows what's in it)
 
 Libraries (DINO_LIBRARY_PATH):
   none

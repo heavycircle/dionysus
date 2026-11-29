@@ -1660,6 +1660,264 @@ case_run_ctrl_c() {
     [[ $code == 7 ]] && grep -q 'got 1' out
 }
 
+# A folder of single files in $work/<name>, with no CMakeLists.txt.
+single() {
+    rm -rf "${work:?}/$1"
+    mkdir -p "$work/$1" && cd "$work/$1" || exit 1
+}
+
+# A program that sums the numbers on its stdin, as an Advent of Code day would.
+sum_program() {
+    cat >"$1" <<'C'
+#include <stdio.h>
+
+int main(void)
+{
+    long sum = 0, n;
+    while (scanf("%ld", &n) == 1)
+        sum += n;
+    printf("%ld\n", sum);
+    return 0;
+}
+C
+}
+
+# Without a CMakeLists.txt, a file is a program: run with and without its
+# name, output and the compile database in the folder, nothing else written.
+case_single_file_run() {
+    single single_run
+    sum_program main.c
+    printf '1\n2\n3\n' >input.txt
+    echo 'print(6)' >main.py
+    [[ $(dino run <input.txt 2>/dev/null) == 6 ]] || { dino run <input.txt; return 1; }
+    [[ $(dino run main.c <input.txt 2>/dev/null) == 6 ]] || return 1
+    [[ $(dino run x86_64 main.c --release <input.txt 2>/dev/null) == 6 ]] || return 1
+    [[ -x build/x86_64/main ]] || return 1
+    grep -q '"file": ".*main.c"' compile_commands.json || { echo "main.c missing from compile_commands.json"; return 1; }
+    [[ ! -e CMakeLists.txt ]] || return 1
+    # Arguments after -- reach the program, its exit code comes back.
+    cat >args.c <<'C'
+#include <stdio.h>
+int main(int argc, char **argv) { puts(argv[argc - 1]); return 3; }
+C
+    [[ $(dino run args.c -- --part 2 2>/dev/null) == 2 ]] || return 1
+    dino run args.c >/dev/null 2>&1
+    [[ $? == 3 ]]
+}
+
+# A named file is built alone, so a neighbor that doesn't compile yet can't
+# stop it; the whole folder (no file) still reports it.
+case_single_file_neighbor_broken() {
+    single single_broken
+    sum_program main.c
+    echo 'int main(void) { return syntax error; }' >part2.c
+    [[ $(echo 5 | dino run main.c 2>/dev/null) == 5 ]] || { echo 5 | dino run main.c; return 1; }
+    dino build -v main.c >out 2>&1 || { cat out; return 1; }
+    ! grep -q 'part2' out || { echo "part2.c was compiled"; return 1; }
+    dino run >out 2>&1 && return 1
+    grep -q 'several programs (main.c, part2.c); name one' out || { cat out; return 1; }
+    dino build part2.c >/dev/null 2>&1 && return 1
+    dino build >/dev/null 2>&1 && return 1
+    return 0
+}
+
+# A file elsewhere names its folder: output goes there. -C can't be given too,
+# and the files must share one folder.
+case_single_file_elsewhere() {
+    single single_elsewhere
+    mkdir -p day-01 day-02
+    sum_program day-01/main.c
+    sum_program day-02/main.c
+    [[ $(echo 4 | dino run day-01/main.c 2>/dev/null) == 4 ]] || return 1
+    [[ -x day-01/build/x86_64/main && ! -e build ]] || { echo "output not in day-01"; return 1; }
+    dino run -C day-01 day-01/main.c >/dev/null 2>&1
+    [[ $? == 2 ]] || { echo "-C with a file isn't a usage error"; return 1; }
+    dino build day-01/main.c day-02/main.c >/dev/null 2>&1
+    [[ $? == 2 ]] || { echo "files in two folders aren't a usage error"; return 1; }
+    dino run day-01/nosuch.c >out 2>&1 && return 1
+    grep -q 'no such file' out
+}
+
+# A folder with a CMakeLists.txt is a project: a file argument is refused,
+# and a folder with neither says how to start.
+case_single_file_in_a_project() {
+    project single_project
+    echo 'int main(void) { return 0; }' >tool.c
+    dino run tool.c >out 2>&1 && return 1
+    grep -q 'has a CMakeLists.txt, so it.s a project' out || { cat out; return 1; }
+    # Its src/ has no CMakeLists.txt of its own, but is part of it.
+    dino run src/main.c >out 2>&1 && return 1
+    grep -q 'src/main.c is inside the project in .*single_project' out || { cat out; return 1; }
+    (cd src && dino build >out 2>&1) && return 1
+    grep -q 'this folder is inside the project' src/out || { cat src/out; return 1; }
+    [[ ! -e src/build ]] || return 1
+    single single_nothing
+    dino build >out 2>&1 && return 1
+    grep -q 'no CMakeLists.txt and no C or C++ files.*dino init --no-project' out || { cat out; return 1; }
+}
+
+# test_*.c and *_test.c are tests, with the leak check; a test file runs
+# alone, a program isn't a test, and -R doesn't mix with files.
+case_single_file_tests() {
+    single single_tests
+    sum_program main.c
+    cat >main_test.c <<'C'
+#include <utest.h>
+
+UTEST(sum, adds) { ASSERT_EQ(3, 1 + 2); }
+
+UTEST_MAIN()
+C
+    cat >test_leak.c <<'C'
+#include <stdlib.h>
+#include <utest.h>
+
+void *volatile kept;
+UTEST(leak, keeps_memory) { kept = malloc(16); }
+
+UTEST_MAIN()
+C
+    dino test main_test.c >out 2>&1 || { cat out; return 1; }
+    grep -q '100% tests passed, 0 tests failed out of 1' out || { cat out; return 1; }
+    dino test >out 2>&1 && return 1
+    grep -q 'still live at exit' out || { cat out; return 1; }
+    dino test main.c >out 2>&1 && return 1
+    grep -q "main.c isn't a test" out || { cat out; return 1; }
+    dino test -R sum main_test.c >/dev/null 2>&1
+    [[ $? == 2 ]] || return 1
+    # The tests aren't programs to run.
+    [[ $(echo 1 | dino run 2>/dev/null) == 1 ]]
+}
+
+# A file whose name CMake uses, or two files that would make one program, are
+# left out with a reason, and the rest still build.
+case_single_file_skipped() {
+    single single_skipped
+    sum_program day.c
+    echo 'int main(void) { return 0; }' >test.c
+    [[ $(echo 2 | dino run day.c 2>/dev/null) == 2 ]] || return 1
+    dino build >out 2>&1 || { cat out; return 1; }
+    grep -q "skipping test.c: 'test' is a name CMake or dino uses" out || { cat out; return 1; }
+    dino run test.c >out 2>&1 && return 1
+    grep -q "test.c: 'test' is a name" out || { cat out; return 1; }
+    cp day.c day.cpp
+    dino run day.c >out 2>&1 && return 1
+    grep -q 'day.cpp would also be the program .day.' out || { cat out; return 1; }
+}
+
+# C++ files are programs too, and Windows builds go to build/win64.
+case_single_file_cxx_and_windows() {
+    single single_cxx
+    cat >main.cpp <<'CPP'
+#include <cstdio>
+#include <string>
+int main() { std::string s = "cxx"; std::puts(s.c_str()); return 0; }
+CPP
+    [[ $(dino run main.cpp 2>/dev/null) == cxx ]] || { dino run main.cpp; return 1; }
+    dino build win64 main.cpp >out 2>&1 || { cat out; return 1; }
+    [[ -f build/win64/main.exe ]]
+}
+
+# Single-file mode always links the prebuilt SDK, built once per target and
+# shared by every folder, where a project compiles it.
+case_single_file_prebuilt() {
+    single single_prebuilt
+    sum_program main.c
+    DINO_SDK_PATH='' DINO_HOME=$work/prebuilt_home dino build -v main.c >out 2>&1 || { cat out; return 1; }
+    ! sdk_compiled out || { echo "the SDK was compiled in the folder"; return 1; }
+    [[ $(echo 7 | DINO_SDK_PATH='' DINO_HOME=$work/prebuilt_home dino run --no-build 2>/dev/null) == 7 ]]
+}
+
+# init --no-project writes one file and the folder's compile database, takes
+# the editor config from a folder above when there is one, and never
+# overwrites.
+case_init_no_project() {
+    single init_single
+    echo 'BasedOnStyle: LLVM' >.clang-format
+    dino init --no-project aoc/day01 >out 2>&1 || { cat out; return 1; }
+    [[ -f aoc/day01.c && -f aoc/.clang-tidy && ! -e aoc/.clang-format ]] || { ls -A aoc; return 1; }
+    grep -q "uses .*/init_single/.clang-format" out || { cat out; return 1; }
+    grep -q '"file": ".*day01.c"' aoc/compile_commands.json || return 1
+    [[ $(dino run aoc/day01.c 2>/dev/null) == 'Hello from day01!' ]] || return 1
+    echo '// mine' >>aoc/day01.c
+    dino init --no-project aoc/day01.c >out 2>&1 || { cat out; return 1; }
+    grep -q 'exists   aoc/day01.c' out || { cat out; return 1; }
+    grep -q '// mine' aoc/day01.c || { echo "day01.c was overwritten"; return 1; }
+    # A folder argument gets main.c, and init in a project folder is refused.
+    dino init --no-project --no-configure aoc/day02/ >/dev/null 2>&1 && [[ -f aoc/day02/main.c ]] || return 1
+    project init_single_project
+    dino init --no-project extra.c >/dev/null 2>&1 && return 1
+    dino init --no-project src/tools/gen.c >out 2>&1 && return 1
+    grep -q 'inside the project' out || { cat out; return 1; }
+    [[ ! -e src/tools ]] || { echo "src/tools was created"; return 1; }
+    local cmd code
+    for cmd in 'init --no-project notes.txt' 'init --no-project test.c' 'init --no-project a.c b.c'; do
+        eval "dino $cmd" >/dev/null 2>&1
+        code=$?
+        [[ $code == 2 ]] || { echo "dino $cmd: exit $code"; return 1; }
+    done
+}
+
+# init --no-project --test adds a test that includes the file with its main()
+# renamed: a passing example for a new file, a placeholder for an existing
+# one, both free of warnings on Linux and Windows.
+case_init_no_project_test() {
+    single init_single_test
+    export CFLAGS='-Wall -Wextra -Werror'
+    dino init --no-project --test day-01 >out 2>&1 || { cat out; return 1; }
+    grep -q 'created  day-01_test.c' out || { cat out; return 1; }
+    grep -q '#include "day-01.c"' day-01_test.c || return 1
+    dino test >out 2>&1 || { cat out; return 1; }
+    grep -q '100% tests passed, 0 tests failed out of 1' out || { cat out; return 1; }
+    [[ $(dino run day-01.c 2>/dev/null) == 'Hello from day-01!' ]] || return 1
+    dino build win64 day-01_test.c >out 2>&1 || { cat out; return 1; }
+    [[ -f build/win64/day-01_test.exe ]] || return 1
+    # An existing file keeps its code and gets a placeholder test that passes.
+    mkdir -p mine && sum_program mine/main.c
+    dino init --no-project --test mine/main.c >out 2>&1 || { cat out; return 1; }
+    grep -q 'exists   mine/main.c' out || { cat out; return 1; }
+    grep -q 'scanf' mine/main.c || { echo "main.c was overwritten"; return 1; }
+    dino test mine/main_test.c >out 2>&1 || { cat out; return 1; }
+    dino build win64 mine/main_test.c >out 2>&1 || { cat out; return 1; }
+    local cmd code
+    for cmd in 'init --test x' 'init --no-project --test foo_test.c'; do
+        eval "dino $cmd" >/dev/null 2>&1
+        code=$?
+        [[ $code == 2 ]] || { echo "dino $cmd: exit $code"; return 1; }
+    done
+}
+
+# dino cache lists what's unused, clean removes only that, and clean --all
+# removes dino's own folders and nothing else in DINO_HOME.
+case_cache() {
+    export DINO_HOME=$work/cache_home
+    rm -rf "$DINO_HOME"
+    single cache_folder
+    sum_program main.c
+    dino build >/dev/null 2>&1 || return 1
+    mkdir -p "$work/cache_gone" && (cd "$work/cache_gone" && sum_program main.c && dino build >/dev/null 2>&1) || return 1
+    rm -rf "$work/cache_gone"
+    mkdir -p "$DINO_HOME/sdk/0.1.0-0123456789abcdef/cmake"
+    echo old >"$DINO_HOME/sdk/0.1.0-0123456789abcdef/cmake/flags.cmake"
+    dino cache >out 2>&1 || { cat out; return 1; }
+    grep -q 'sdk  *0.1.0-0123456789abcdef .* unused' out || { cat out; return 1; }
+    grep -q '1 single-file folder .* in use' out || { cat out; return 1; }
+    grep -q '1 that no longer exists .* unused' out || { cat out; return 1; }
+    dino cache clean >out 2>&1 || { cat out; return 1; }
+    grep -q 'removed  sdk 0.1.0-0123456789abcdef' out || { cat out; return 1; }
+    grep -q 'removed  folder .*cache_gone' out || { cat out; return 1; }
+    dino cache >out 2>&1 || { cat out; return 1; }
+    grep -q 'nothing unused' out || { cat out; return 1; }
+    dino build -v >out 2>&1 || { cat out; return 1; }
+    ! grep -q 'configuring' out || { echo "clean made the folder reconfigure"; return 1; }
+    echo mine >"$DINO_HOME/notes"
+    dino cache clean --all >/dev/null 2>&1 || return 1
+    [[ -f $DINO_HOME/notes && ! -e $DINO_HOME/sdk && ! -e $DINO_HOME/files ]] || { ls -A "$DINO_HOME"; return 1; }
+    dino run main.c </dev/null >/dev/null 2>&1 || { echo "no build after clean --all"; return 1; }
+    dino cache bogus >/dev/null 2>&1
+    [[ $? == 2 ]]
+}
+
 cases=("$@")
 if ((${#cases[@]} == 0)); then
     while read -r c; do cases+=("$c"); done < <(declare -F | sed -n 's/^declare -f case_//p')

@@ -3,14 +3,19 @@ const Ctx = @import("../Ctx.zig");
 const Args = @import("../Args.zig");
 const build = @import("build.zig");
 const run = @import("run.zig");
+const files = @import("../files.zig");
 const targets = @import("../targets.zig");
 const Target = targets.Target;
 
 pub const usage =
-    \\Usage: dino test [targets...] [options] [-- ctest-args...]
+    \\Usage: dino test [targets...] [files...] [options] [-- ctest-args...]
     \\
     \\Build the project, then run its tests (dino_test() targets) with CTest.
     \\Foreign targets run under qemu-user or wine. With no target, tests the host.
+    \\
+    \\Without a CMakeLists.txt, the folder's files named test_*.c or *_test.c
+    \\(or .cc, .cpp, .cxx) are its tests: `dino test day01_test.c` runs one, and
+    \\with no file all of them run. See `dino help build`.
     \\
     \\On Linux targets every test also fails if it leaks: an allocation counter
     \\is linked in, and anything still allocated at exit is reported.
@@ -44,6 +49,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     var args: Args = .{ .items = raw };
     var opts: build.Options = .{};
     var names: std.ArrayList([]const u8) = .empty;
+    var file_args: std.ArrayList([]const u8) = .empty;
     var all = false;
     var memcheck = false;
     var filter: ?[]const u8 = null;
@@ -67,9 +73,23 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             continue;
         } else if (std.mem.startsWith(u8, arg, "-")) {
             return ctx.usage("unknown option '{s}'\n\n{s}", .{ arg, usage });
+        } else if (files.isSource(arg)) {
+            file_args.append(ctx.arena, arg) catch @panic("OOM");
         } else {
             names.append(ctx.arena, arg) catch @panic("OOM");
         }
+    }
+    if (file_args.items.len != 0 and filter != null) return ctx.usage("-R can't be combined with test files: the files choose the tests", .{});
+    if (try files.resolve(ctx, opts.project, opts.project_given, file_args.items)) |sel| {
+        const tests = if (sel.chosen.len != 0) sel.chosen else sel.folder.tests(ctx);
+        if (tests.len == 0) return ctx.fail("no tests in {s}: test files are named test_*.c or *_test.c", .{files.where(sel.folder)});
+        for (tests) |t| {
+            if (!t.is_test) return ctx.fail("{s} isn't a test: test files are named test_*.c or *_test.c", .{files.shown(ctx, sel.folder, t.file)});
+        }
+        build.useFolder(&opts, sel);
+        // Only the tests, so a program that doesn't compile can't stop them.
+        opts.run.build_targets = files.names(ctx, tests);
+        if (sel.chosen.len != 0) filter = exactly(ctx, opts.run.build_targets);
     }
 
     if (memcheck) {
@@ -140,6 +160,12 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         }
     }
     return if (failed == 0) 0 else 1;
+}
+
+/// A ctest -R for these names alone. They hold only letters, digits, `_`
+/// and `-` (files.targetName), none of them special in a regex.
+fn exactly(ctx: *Ctx, names: []const []const u8) []const u8 {
+    return ctx.sprint("^({s})$", .{std.mem.join(ctx.arena, "|", names) catch @panic("OOM")});
 }
 
 /// Checked before building so a missing qemu or wine fails in seconds, not

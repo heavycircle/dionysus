@@ -95,6 +95,21 @@ dino targets                  # what this machine can build and run
 dino help <command>
 ```
 
+### Single files
+
+A program of one file needs no project. In a folder without a `CMakeLists.txt`, every `.c` (or C++) file is a program of its own, with every target, the SDK, qemu and wine, the leak check and editor support:
+
+```sh
+dino init --no-project day01.c        # day01.c and compile_commands.json for clangd
+dino run day01.c < input.txt          # build for this machine, then run
+dino run win64 day01.c < input.txt    # the same under wine
+dino build --all day01.c              # every target
+```
+
+[docs/guide/single-files.md](docs/guide/single-files.md) covers tests, folders of several files, and `dino cache`, which shows and cleans dino's cache.
+
+### Existing projects
+
 An existing CMake project only needs `target_link_libraries(app PRIVATE dino_core)` (plus `dino_util` for extras such as logging), or `dino_executable(app main.c)`, which links both. `dino` makes the SDK available, so the project never vendors it. See [`examples/`](examples) for one project per SDK feature.
 
 ### Portability warnings
