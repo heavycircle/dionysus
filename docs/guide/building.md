@@ -183,7 +183,7 @@ dino build --all
 
 ## The cache
 
-`dino` keeps its state in one folder: `$DINO_HOME`, or by default `~/.cache/dino` (`%LOCALAPPDATA%\dino` on Windows). It holds the SDK, unpacked once per dino version; the shared SDK copies above, per zig version, target and build mode; and the generated projects of [single-file](single-files.md) folders. Your builds are not in it: they stay in each project's `build/`, which `dino clean` removes.
+`dino` keeps its state in one folder: `$DINO_HOME`, or by default `~/.cache/dino` (`%LOCALAPPDATA%\dino` on Windows). It holds the SDK, unpacked once per dino version; the shared SDK copies above, per zig version, target and build mode, with the flags [`dino cc`](single-files.md#with-another-build-system) uses next to them; and the generated projects of [single-file](single-files.md) folders. Your builds are not in it: they stay in each project's `build/`, which `dino clean` removes.
 
 ```sh
 dino cache              # where it is, and the size of each part

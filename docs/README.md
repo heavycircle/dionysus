@@ -11,7 +11,7 @@ New to dino? Read the first two pages in order.
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | [Installing](guide/install.md)                        | The release binary, Zig and CMake, or the Docker image; reading `dino doctor`             |
 | [Your first project](guide/first-project.md)          | `dino init`, the generated files, building, running and testing                           |
-| [Single files](guide/single-files.md)                 | Programs of one file without a project, such as an Advent of Code day; `dino cache`       |
+| [Single files](guide/single-files.md)                 | Programs without a project, such as an Advent of Code day; `dino cc`; `dino cache`        |
 | [Building](guide/building.md)                         | Targets, output, debug and release, running foreign binaries, options, rebuilding         |
 | [Projects](guide/projects.md)                         | The `CMakeLists.txt`: sources, include paths, several executables, libraries, SDK options |
 | [Testing](guide/testing.md)                           | `dino_test()` and utest.h, the leak check, `--memcheck`, tests in CI                      |
