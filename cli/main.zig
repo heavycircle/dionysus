@@ -18,6 +18,8 @@ const commands = [_]Command{
     command("doctor", "Check that required tools are installed", @import("commands/doctor.zig")),
     command("clean", "Remove build directories", @import("commands/clean.zig")),
     command("cache", "Show or clean dino's cache", @import("commands/cache.zig")),
+    command("cc", "Compile with zig cc and the SDK, for other build systems", @import("commands/cc.zig")),
+    .{ .name = "c++", .summary = "The same with zig c++", .usage = @import("commands/cc.zig").usage, .run = @import("commands/cc.zig").mainCxx },
 };
 
 const help_usage =
@@ -143,6 +145,7 @@ test {
     _ = @import("version.zig");
     _ = @import("commands/build.zig");
     _ = @import("commands/cache.zig");
+    _ = @import("commands/cc.zig");
     _ = @import("commands/doctor.zig");
     _ = @import("commands/init.zig");
     _ = @import("commands/test.zig");

@@ -20,7 +20,8 @@ pub const usage =
     \\                            versions' SDKs, other zig versions' prebuilt SDKs,
     \\                            projects of folders that are gone, and what
     \\                            interrupted commands left behind
-    \\    dino cache clean --all  Empty it; the next command unpacks the SDK again
+    \\    dino cache clean --all  Empty it; the next command unpacks the SDK again,
+    \\                            and the next `dino cc` sets up its flags again
     \\
     \\Options:
     \\    -h, --help          Show this message
@@ -105,6 +106,14 @@ fn survey(ctx: *Ctx, home: []const u8) Ctx.Error![]const Item {
             }
             items.append(ctx.arena, .{ .kind = "sdk", .label = name, .path = path, .size = size(ctx, path) - prebuilt_size, .unused = false }) catch @panic("OOM");
         }
+    }
+
+    // `dino cc`'s flags for SDK checkouts (DINO_SDK_PATH), which have no
+    // prebuilt set to sit next to. Cheap to make again, and dino can't tell
+    // which checkouts are still around: shown, and left to clean --all.
+    const cc_root = ctx.join(&.{ home, "cc" });
+    if (ctx.exists(cc_root)) {
+        items.append(ctx.arena, .{ .kind = "cc", .label = "dino cc flags for DINO_SDK_PATH", .path = cc_root, .size = size(ctx, cc_root), .unused = false }) catch @panic("OOM");
     }
 
     const files_root = ctx.join(&.{ home, "files" });
@@ -234,7 +243,7 @@ fn removeUnused(ctx: *Ctx, items: []const Item) Ctx.Error!u8 {
 /// other things too.
 fn removeAll(ctx: *Ctx, home: []const u8) Ctx.Error!u8 {
     var freed: u64 = 0;
-    for ([_][]const u8{ "sdk", "files" }) |part| {
+    for ([_][]const u8{ "sdk", "files", "cc" }) |part| {
         const path = ctx.join(&.{ home, part });
         if (!ctx.exists(path)) continue;
         const s = size(ctx, path);
