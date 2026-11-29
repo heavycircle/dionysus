@@ -466,6 +466,18 @@ case_several_targets_export_the_host() {
     grep -q "$(uname -m)-" compile_commands.json || { grep -o 'target=[^"]*' compile_commands.json | head -1; return 1; }
 }
 
+# Every entry in compile_commands.json can find utest.h, a program's too: a
+# test written since the last build isn't listed, and clangd gives it the
+# flags of a neighbor, which may be a program's.
+case_compdb_finds_utest_everywhere() {
+    project compdb_utest
+    rm tests/test_main.c
+    dino build >/dev/null 2>&1 || return 1
+    # dino writes one argument per line, the file before the arguments.
+    awk '/"file": ".*src\/main\.c"/ { inside = 1 } inside && /testing"/ { found = 1 } inside && /^  }/ { inside = 0 }
+        END { exit !found }' compile_commands.json || { echo "no <sdk>/testing for src/main.c"; return 1; }
+}
+
 # `dino test --memcheck` leaves the editor's compile_commands.json on the
 # normal build, not the glibc one valgrind needs.
 case_memcheck_keeps_compdb() {

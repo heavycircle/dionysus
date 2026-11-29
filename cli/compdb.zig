@@ -34,9 +34,15 @@ const OutEntry = struct {
 /// zig compile (a resource compiler, an assembler) are kept as they are. Falls
 /// back to a plain copy if the database can't be read or zig can't be probed,
 /// so the build never fails over editor support.
-pub fn write(ctx: *Ctx, src: []const u8, dest: []const u8, target: []const u8) void {
+///
+/// Every rewritten entry can also find the SDK's utest.h (`sdk`/testing), not
+/// only those of test targets: a file the database doesn't list yet, such as
+/// a test written since the last build, gets the flags of a neighbor, which
+/// may be a program's. Only what the editor sees changes; a program that
+/// includes utest.h still fails to build.
+pub fn write(ctx: *Ctx, src: []const u8, dest: []const u8, target: []const u8, sdk: []const u8) void {
     const cwd = Io.Dir.cwd();
-    const rewritten = rewriteFile(ctx, src, target) catch |e| {
+    const rewritten = rewriteFile(ctx, src, target, sdk) catch |e| {
         ctx.warn("compile_commands.json not rewritten for clang tools ({t}); copying it as is", .{e});
         cwd.copyFile(src, cwd, dest, ctx.io, .{}) catch |ce|
             ctx.warn("could not copy compile_commands.json: {t}", .{ce});
@@ -48,7 +54,7 @@ pub fn write(ctx: *Ctx, src: []const u8, dest: []const u8, target: []const u8) v
 
 const RewriteError = error{ UnreadableDatabase, ProbeFailed } || std.mem.Allocator.Error;
 
-fn rewriteFile(ctx: *Ctx, src: []const u8, target: []const u8) RewriteError![]const u8 {
+fn rewriteFile(ctx: *Ctx, src: []const u8, target: []const u8, sdk: []const u8) RewriteError![]const u8 {
     const bytes = Io.Dir.cwd().readFileAlloc(ctx.io, src, ctx.arena, .limited(64 << 20)) catch
         return error.UnreadableDatabase;
     const entries = std.json.parseFromSliceLeaky([]Entry, ctx.arena, bytes, .{ .ignore_unknown_fields = true }) catch
@@ -65,11 +71,32 @@ fn rewriteFile(ctx: *Ctx, src: []const u8, target: []const u8) RewriteError![]co
             return error.UnreadableDatabase;
         o.* = .{ .directory = entry.directory, .file = entry.file, .arguments = args, .output = entry.output };
         const compile = zigCompile(args) orelse continue;
-        const probe = probes.get(compile.driver) orelse try probeZig(ctx, target, compile.driver);
+        const probe = probes.get(compile.driver) orelse withTesting(ctx.arena, try probeZig(ctx, target, compile.driver), sdk);
         probes.set(compile.driver, probe);
         o.arguments = try rewriteArgs(ctx.arena, args, probe);
     }
     return std.json.Stringify.valueAlloc(ctx.arena, out, .{ .whitespace = .indent_2, .emit_null_optional_fields = false });
+}
+
+/// The probe's flags plus the SDK's testing/ include directory, where utest.h is.
+fn withTesting(arena: std.mem.Allocator, probe: Probe, sdk: []const u8) Probe {
+    if (sdk.len == 0) return probe;
+    const testing = std.fs.path.join(arena, &.{ sdk, "testing" }) catch @panic("OOM");
+    var out = probe;
+    out.flags = std.mem.concat(arena, []const u8, &.{ probe.flags, &.{ "-isystem", testing } }) catch @panic("OOM");
+    return out;
+}
+
+test withTesting {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const probe: Probe = .{ .triple = "x86_64-unknown-linux-musl", .flags = &.{ "-nostdlibinc", "-isystem", "/libc" } };
+    const got = withTesting(a, probe, "/sdk");
+    try std.testing.expectEqual(@as(usize, 5), got.flags.len);
+    try std.testing.expectEqualStrings("-isystem", got.flags[3]);
+    try std.testing.expectEqualStrings("/sdk" ++ std.fs.path.sep_str ++ "testing", got.flags[4]);
+    try std.testing.expectEqual(@as(usize, 3), withTesting(a, probe, "").flags.len);
 }
 
 fn probeZig(ctx: *Ctx, target: []const u8, driver: Driver) RewriteError!Probe {
