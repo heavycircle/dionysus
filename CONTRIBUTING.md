@@ -306,7 +306,7 @@ Jobs that run built programs are named `<check>-<target>-<runner>`, the runner b
 
 | Job                                            | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `lint`                                         | `zig fmt --check`, `clang-format --dry-run --Werror`, `shellcheck`, the public headers (`tests/headers.sh`), clang-tidy on the SDK (x86_64 and win64 views), the version pins (`tests/pins.sh`), the commit linter (`tests/lintcommit.sh`) and commit messages                                                                                                                                                                                                                                                                                   |
+| `lint`                                         | `zig fmt --check`, `clang-format --dry-run --Werror`, `shellcheck`, the public headers (`tests/headers.sh`), clang-tidy on the SDK (x86_64 and win64 views), `dino init`'s `.clang-format` with clang-format 14, the version pins (`tests/pins.sh`), the commit linter (`tests/lintcommit.sh`) and commit messages                                                                                                                                                                                                                               |
 | `unit`                                         | `zig build test`, and `tests/cmake-minimum.sh`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `targets-<target>-<runner>`                    | for one target with `-Wall -Wextra -Werror`, in the Docker image built from the PR (so it tests the PR's `dino`): `tests/examples.sh`, the SDK tests with `tests/sdk.sh`, `tests/warnings.sh`, `tests/docs.sh` and `tests/configure.sh`. In the amd64 image: `x86_64` and `i386` native, `arm`, `arm64` and `ppc` under qemu, `win32` and `win64` under wine. `targets-arm64-native` runs the arm64 image on GitHub's arm runner. The two native 64-bit jobs also run the SDK tests under valgrind and the warnings against glibc (`--memcheck`) |
 | `cli`                                          | `tests/cli.sh` in the amd64 image; a job of its own because it is the slowest check and doesn't depend on the target                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -327,6 +327,8 @@ git ls-files '*.c' '*.h' | xargs uvx --from clang-format==19.1.7 clang-format --
 git ls-files '*.sh' | xargs uvx --from shellcheck-py==0.10.0.1 shellcheck
 tests/headers.sh
 scripts/tidy.sh uvx --from clang-tidy==19.1.0 clang-tidy
+(cd "$(mktemp -d)" && "$OLDPWD/zig-out/bin/dino" init --no-configure f && cd f &&
+    uvx --from clang-format==14.0.6 clang-format --dry-run --Werror src/main.c tests/test_main.c)
 tests/pins.sh && tests/lintcommit.sh
 scripts/lintcommit.sh origin/main..HEAD
 docker build -t dionysus . && docker run --rm -e CFLAGS="-Wall -Wextra -Werror" \
@@ -530,16 +532,18 @@ Commits before this document existed use `scope: subject` (`cli: dino init/...`)
 Issues labeled `complexity:low` are open to anyone. Don't ask whether you can take one; comment
 that you're working on it and open a (draft) PR.
 
-| Group      | Labels                                                                                                                         | Meaning                |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
-| Type       | `bug`, `bug-crash`, `bug-regression`, `enhancement`, `refactor`, `performance`, `security`, `documentation`, `breaking-change` | what kind of change    |
-| Area       | `sdk`, `cli`, `build`, `examples`, `ci`, `distribution`, `dependencies`, `project-management`, `code-standards`                | which part of the repo |
-| Topic      | `network`, `filesystem`, `threads`, `event-loop`, `job-control`, `time`, `logging`                                             | SDK subsystem          |
-| Platform   | `platform:linux`, `platform:windows`, `platform:arm`, `platform:other`                                                         | where it happens       |
-| Needs      | `needs:repro`, `needs:response`, `needs:decision`, `needs:design`, `needs:discussion`, `needs:backport`                        | what's blocking it     |
-| Has        | `has:repro`, `has:bisected`, `has:workaround`, `has:plan`                                                                      | what's already known   |
-| Complexity | `complexity:low`, `complexity:high`                                                                                            | risk of the change     |
-| Closed     | `closed:invalid`, `closed:question`, `closed:wontfix`                                                                          | why it was closed      |
+| Group      | Labels                                                                                                                         | Meaning                       |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------- |
+| Type       | `bug`, `bug-crash`, `bug-regression`, `enhancement`, `refactor`, `performance`, `security`, `documentation`, `breaking-change` | what kind of change           |
+| Area       | `sdk`, `cli`, `build`, `examples`, `test`, `ci`, `distribution`, `dependencies`, `project-management`, `code-standards`        | which part of the repo        |
+| Topic      | `network`, `filesystem`, `threads`, `event-loop`, `job-control`, `time`, `logging`                                             | SDK subsystem                 |
+| Platform   | `platform:linux`, `platform:windows`, `platform:arm`, `platform:other`                                                         | where it happens              |
+| Needs      | `needs:repro`, `needs:response`, `needs:decision`, `needs:design`, `needs:discussion`, `needs:backport`                        | what's blocking it            |
+| Status     | `status:blocked-external` (waits on Zig, musl or MinGW), `DO NOT MERGE`                                                        | hold                          |
+| Backport   | `ci:backport release-X.Y`                                                                                                      | see [Versioning](#versioning) |
+| Has        | `has:repro`, `has:bisected`, `has:workaround`, `has:plan`                                                                      | what's already known          |
+| Complexity | `complexity:low`, `complexity:high`                                                                                            | risk of the change            |
+| Closed     | `closed:invalid`, `closed:question`, `closed:wontfix`, `duplicate`                                                             | why it was closed             |
 
 ## Versioning
 
@@ -594,9 +598,11 @@ Maintainers cut releases with `scripts/release.sh` from a clean checkout:
 - **On `release-X.Y`** (tree at `X.Y.Z-dev`): commits `release: vX.Y.Z`, tags it, bumps the
   branch to `X.Y.(Z+1)-dev`.
 
-The release commit also sets every `ghcr.io/heavycircle/dionysus:X.Y.Z` in the Markdown to the new
-version, so the docs at a tag name the image that tag publishes. Write image references in the docs
-with a full version (any will do); the next release fixes it up.
+The release commit also sets every `ghcr.io/heavycircle/dionysus:X.Y` and `:X.Y.Z` in the Markdown to
+the new release's series (`:X.Y`, which follows its patch releases), so the docs at a tag name an
+image that tag publishes. Write image references with any version; the next release fixes them up.
+Only references with the `ghcr.io/heavycircle/dionysus:` prefix are changed, so write prose about
+versions generically (`X.Y`, `<version>`), not as numbers.
 
 Before it changes anything the script fetches and requires that the branch is exactly
 `origin/<branch>`, that the tag and the release branch don't exist yet, and that the `ci` run for
@@ -613,7 +619,7 @@ passes its tests on every target, and the entrypoint checks in `tests/docker.sh`
 image is pushed, and last the GitHub Release is published:
 
 - `dino-X.Y.Z-x86_64-linux.tar.xz`, `dino-X.Y.Z-aarch64-linux.tar.xz` and
-  `dino-X.Y.Z-x86_64-windows.zip`, each holding `dino`, `LICENSE` and `README.md`, plus
+  `dino-X.Y.Z-x86_64-windows.zip`, each holding `dino`, `LICENSE`, `THIRD-PARTY-LICENSES` and `README.md`, plus
   `SHA256SUMS`. `scripts/dist.sh X.Y.Z dist` builds the same archives locally. They are
   [reproducible](https://www.gnu.org/software/tar/manual/html_section/Reproducibility.html):
   timestamps come from `SOURCE_DATE_EPOCH` (default: the commit time), and owners, permissions

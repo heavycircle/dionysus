@@ -114,7 +114,7 @@ jobs:
 
 The same `docker run` works in any CI system that can run Docker. Systems that run the whole job inside the image, such as GitLab CI's `image:`, check the code out somewhere other than `/work`, so the entrypoint can't tell whose files they are. Set `entrypoint: [""]` there, and the job runs as the image's root user, which can write the checkout.
 
-`0.9` is the newest 0.9.x release; each patch release moves it. Pin a full version (`0.9.0`) if every build must use the same image.
+A series tag (`X.Y`) is the newest patch release of that minor release; each patch release moves it. Pin a full version (`X.Y.Z`) if every build must use the same image.
 
 ## Your own image
 

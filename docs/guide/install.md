@@ -58,8 +58,7 @@ Nightly builds of `main` are on the [nightly release](https://github.com/heavyci
 
 ## The Docker image
 
-The image has `dino`, Zig, CMake, Ninja, qemu-user, wine (32 and 64-bit) and valgrind. Mount your
-project at `/work` and put the `dino` command after the image name:
+The image has `dino`, Zig, CMake, Ninja, qemu-user, wine (32 and 64-bit) and valgrind, for amd64 and arm64 hosts. The arm64 image has no wine: it builds the Windows targets but can't run them (see [Docker](docker.md)). Mount your project at `/work` and put the `dino` command after the image name:
 
 ```sh
 docker run --rm -v "$PWD:/work" ghcr.io/heavycircle/dionysus:stable dino build --all
@@ -80,7 +79,8 @@ Required:
   [ ok ] zig        0.17.1 (/opt/zig/zig)
   [ ok ] cmake      cmake version 3.31.6 (/usr/bin/cmake)
   [ ok ] generator  ninja (/usr/bin/ninja)
-  [ ok ] sdk        /home/you/.cache/dino/sdk/0.6.0-...
+  [ ok ] sdk        /home/you/.cache/dino/sdk/1.0.0-...
+  [ ok ] prebuilt   off (DINO_SDK_PREBUILT=1 builds the SDK once per target, for every project)
 
 Libraries (DINO_LIBRARY_PATH):
   none

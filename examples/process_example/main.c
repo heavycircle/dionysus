@@ -8,9 +8,12 @@
 // command line works in both sh and cmd.exe.
 #define COMMAND "echo hello from the child&& echo a warning 1>&2&& exit 3"
 
-// dino_process_spawn takes an argv, so the shell is picked per OS.
+// dino_process_spawn takes an argv, so the shell is picked per OS. On Windows
+// the command reaches cmd.exe quoted, as one argument: /s makes cmd.exe take
+// off exactly those quotes, so it must not contain a " of its own. /d skips
+// AutoRun scripts, as dino_process_run_shell does.
 #ifdef _WIN32
-#define SHELL(cmd) { "cmd.exe", "/d", "/c", cmd, NULL }
+#define SHELL(cmd) { "cmd.exe", "/d", "/s", "/c", cmd, NULL }
 #else
 #define SHELL(cmd) { "/bin/sh", "-c", cmd, NULL }
 #endif

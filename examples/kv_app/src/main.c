@@ -27,13 +27,17 @@ static int serve(int port)
     struct kv    *db       = kv_create();
     dino_socket_t listener = dino_socket_create(AF_INET, SOCK_STREAM, 0);
     if (!db || listener == DINO_INVALID_SOCKET)
-        return 1;
+    {
+        fprintf(stderr, "out of memory or sockets: %s\n", dino_error_message(dino_error()));
+        goto failed;
+    }
     dino_socket_set_reuseaddr(listener, 1);
     struct sockaddr_in any = ipv4("0.0.0.0", port);
     if (bind(listener, (struct sockaddr *)&any, sizeof(any)) != 0 || listen(listener, 8) != 0)
     {
-        fprintf(stderr, "cannot listen on port %d\n", port);
-        return 1;
+        fprintf(stderr, "cannot listen on port %d: %s\n", port,
+            dino_error_message(dino_socket_last_error()));
+        goto failed;
     }
     printf("kv_app listening on port %d (try: printf 'SET a 1\\nGET a\\n' | nc localhost %d)\n",
         port, port);
@@ -53,6 +57,12 @@ static int serve(int port)
             ;
         dino_socket_close(client);
     }
+
+failed:
+    // dino_socket_close refuses DINO_INVALID_SOCKET, and kv_destroy takes NULL.
+    dino_socket_close(listener);
+    kv_destroy(db);
+    return 1;
 }
 
 // Reads one response line, however many recv calls it arrives in: a stream
@@ -86,22 +96,33 @@ static int demo(void)
         { "GET greeting", "NOT_FOUND" },
     };
 
+    int           ok     = 0;
+    dino_socket_t peer   = DINO_INVALID_SOCKET;
     struct kv    *db     = kv_create();
     dino_socket_t server = dino_socket_create(AF_INET, SOCK_STREAM, 0);
     dino_socket_t client = dino_socket_create(AF_INET, SOCK_STREAM, 0);
+    if (!db || server == DINO_INVALID_SOCKET || client == DINO_INVALID_SOCKET)
+    {
+        fprintf(stderr, "out of memory or sockets: %s\n", dino_error_message(dino_error()));
+        goto done;
+    }
     // Port 0: the system picks a free one, and getsockname says which.
     struct sockaddr_in local = ipv4("127.0.0.1", 0);
     socklen_t          len   = sizeof(local);
-    if (!db || bind(server, (struct sockaddr *)&local, sizeof(local)) != 0 || listen(server, 1) != 0
-        || getsockname(server, (struct sockaddr *)&local, &len) != 0
-        || dino_socket_connect(client, (struct sockaddr *)&local, sizeof(local)) != 0)
+    if (bind(server, (struct sockaddr *)&local, sizeof(local)) != 0 || listen(server, 1) != 0
+        || getsockname(server, (struct sockaddr *)&local, &len) != 0)
     {
         fprintf(stderr, "demo setup failed: %s\n", dino_error_message(dino_socket_last_error()));
-        return 1;
+        goto done;
     }
-    dino_socket_t peer = dino_socket_accept(server, NULL, NULL);
+    if (dino_socket_connect(client, (struct sockaddr *)&local, sizeof(local)) != 0)
+    {
+        fprintf(stderr, "demo connect failed: %s\n", dino_error_message(dino_error()));
+        goto done;
+    }
+    peer = dino_socket_accept(server, NULL, NULL);
 
-    int ok = peer != DINO_INVALID_SOCKET;
+    ok = peer != DINO_INVALID_SOCKET;
     for (size_t i = 0; ok && i < sizeof(script) / sizeof(script[0]); i++)
     {
         char request[300], response[300] = { 0 };
@@ -113,6 +134,8 @@ static int demo(void)
         printf("> %-26s < %s%s\n", script[i][0], response, ok ? "" : "  (FAILED)");
     }
 
+done:
+    // dino_socket_close refuses DINO_INVALID_SOCKET, and kv_destroy takes NULL.
     dino_socket_close(peer);
     dino_socket_close(client);
     dino_socket_close(server);

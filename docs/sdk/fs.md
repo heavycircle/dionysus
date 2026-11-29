@@ -74,8 +74,10 @@ It's a macro, since C can't declare a second `mkdir`, which shows in a few place
 To create every missing directory on the way, as `mkdir -p` does, use `dino_mkdir_p` from `dino/util/fs.h` (`dino_util`). A directory that already exists is fine, and on Windows it takes either separator and a drive (`C:\`) or share (`\\server\share\`) at the start.
 
 ```c
+#include <stdio.h>
 #include <sys/stat.h>
 
+#include <dino/core/error.h>
 #include <dino/util/fs.h>
 
 if (dino_mkdir_p("out/logs/2026", 0755) != 0)

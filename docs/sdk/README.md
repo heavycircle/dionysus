@@ -33,11 +33,16 @@ and `DINO_VERSION_PATCH`, and the string `DINO_VERSION` (for example `"1.0.0"`, 
 
 To use something only where it exists, test the version in `#if`: `DINO_VERSION_AT_LEAST(major, minor, patch)`, or compare `DINO_VERSION_NUMBER` (`MAJOR * 10000 + MINOR * 100 + PATCH`) yourself. A `-dev` build counts as the version it leads to, so code built against `main` can use what is being added. Each page says from which version a function exists when it's newer than 0.9.
 
+The two macros arrived in 1.0 themselves, so code that may still meet a 0.9 SDK tests for 1.0 with `DINO_VERSION_MAJOR`, which every version has; in `#if`, an undefined function-like macro is an error, not false.
+
 ```c
 #include <dino/version.h>
 
-#if DINO_VERSION_AT_LEAST(1, 0, 0)
+#if DINO_VERSION_MAJOR >= 1 // 1.0 or later, and readable by 0.9
     dino_log_set_callback(to_syslog, NULL);
+#endif
+
+#if DINO_VERSION_AT_LEAST(1, 1, 0) // anything 1.1 adds
 #endif
 ```
 
