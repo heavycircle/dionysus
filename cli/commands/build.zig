@@ -270,7 +270,7 @@ fn editorTarget(list: []const Target) usize {
 fn exportCompileCommands(ctx: *Ctx, cfg: cmake.Config, project: []const u8) void {
     const src = ctx.join(&.{ cfg.build_dir, "compile_commands.json" });
     if (!ctx.exists(src)) return;
-    compdb.write(ctx, src, ctx.join(&.{ project, "compile_commands.json" }), cfg.target.triple);
+    compdb.write(ctx, src, ctx.join(&.{ project, "compile_commands.json" }), cfg.target.triple, cfg.sdk);
 }
 
 fn size(ctx: *Ctx, path: []const u8) []const u8 {
