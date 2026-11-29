@@ -153,8 +153,8 @@ removes `build/memcheck/`.
 
 ## In CI
 
-Run the tests for every target in the Docker image, which has all the runners. Add warnings as
-errors through `CFLAGS`:
+Run the tests for every target in the Docker image, which has all the runners on amd64. Add warnings as
+errors through `CFLAGS`. On an arm64 runner, add `--platform linux/amd64`: the arm64 image has no wine, and `--all` stops before building when the Windows tests can't run.
 
 ```sh
 docker run --rm -e CFLAGS="-Wall -Wextra -Werror" -v "$PWD:/work" \

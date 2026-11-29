@@ -62,7 +62,6 @@ What MinGW lacks that musl has, and what to write instead:
 | `strptime`                     | `sscanf` into a `struct tm`                                                        |
 | `realpath`                     | `_fullpath`, which neither resolves symbolic links nor checks that the path exists |
 | `strerror_r`                   | `strerror_s`, with its arguments in a different order                              |
-| `mkdir(path, mode)`            | `mkdir(path)`                                                                      |
 | `sysconf`, `getpagesize`       | `GetSystemInfo`                                                                    |
 | `gethostname` without Winsock  | `gethostname` from `<winsock2.h>`, after Winsock is started                        |
 | `lstat`, `symlink`, `readlink` | none: symbolic links need Developer Mode or a privilege on Windows                 |
@@ -74,7 +73,7 @@ Put per-platform code like this in separate files selected in CMake, not `#ifdef
 
 ## Not covered yet
 
-Planned, with no `dino_*` call today: memory-mapped files, file locking, local (`AF_UNIX`) sockets, notification of console close and `SIGTERM`, the temporary and home directories, and the path of the running executable.
+Planned, with no `dino_*` call today: memory-mapped files, file locking, local (`AF_UNIX`) sockets, notification of console close and `SIGTERM`, and the home directory. The temporary directory and the running program's path have one since 1.0 ([fs](fs.md#the-temporary-directory-and-the-programs-own-path)).
 
 ## Out of scope
 

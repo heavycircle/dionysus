@@ -76,10 +76,10 @@ Switch to it, or opt out for that call, file, target or project.
 
 Install `qemu-user` (or `qemu-user-static`), or run in the [Docker image](docker.md).
 
-**`wine is needed to run win64 binaries on Linux; install wine`**
+**`wine is needed to run win64 binaries on Linux; install wine (or use the dino Docker image)`**
 
 Install wine. For `win32`, 32-bit wine too (`dpkg --add-architecture i386` then `wine32:i386` on
-Debian and Ubuntu).
+Debian and Ubuntu). Already in the Docker image? It's the arm64 one, which has no wine: add `--platform linux/amd64` (see [Docker](docker.md)).
 
 **`exec format error`** when running a foreign binary directly
 
@@ -93,7 +93,7 @@ wine refuses a prefix (`~/.wine`) that belongs to another user, which happens af
 with `sudo` or in a container as another user. Remove the prefix or fix its owner. The first wine
 start in a new prefix takes a while as it builds one. The Docker image avoids both.
 
-**`the project defines several executables; choose one with --exe (a, b)`**
+**`the project builds several executables; choose one with --exe (a, b)`**
 
 `dino run --exe a`.
 

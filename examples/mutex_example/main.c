@@ -37,17 +37,22 @@ int main(void)
     if (dino_cond_init(&g_done) != 0)
     {
         fprintf(stderr, "FATAL: Failed to create condition variable\n");
-        return -1;
+        return 1;
     }
 
     pthread_t threads[NUM_THREADS];
-    for (int i = 0; i < NUM_THREADS; i++)
+    int       started = 0;
+    while (started < NUM_THREADS && pthread_create(&threads[started], NULL, worker, NULL) == 0)
+        started++;
+    if (started < NUM_THREADS)
     {
-        if (pthread_create(&threads[i], NULL, worker, NULL) != 0)
-        {
-            fprintf(stderr, "FATAL: Failed to create thread %d\n", i);
-            return -1;
-        }
+        // The ones already running still finish their work and are joined:
+        // returning from main would end them mid-increment.
+        fprintf(stderr, "FATAL: Failed to create thread %d\n", started);
+        for (int i = 0; i < started; i++)
+            pthread_join(threads[i], NULL);
+        pthread_cond_destroy(&g_done);
+        return 1;
     }
 
     // Wait for every worker, giving up after a minute without progress.

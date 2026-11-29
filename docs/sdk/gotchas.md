@@ -54,7 +54,7 @@ Linux.
   paths you build.
 - **Case and names:** Windows paths are case-insensitive, and names such as `CON`, `NUL` and
   `COM1` are reserved.
-- **No `/dev/null` or `/tmp` on Windows.** Discard a child's output with `DINO_STDIO_NULL`, and make temporary files with `tmpfile()` or `mkstemp` in a directory you choose; the temporary directory has no portable name yet.
+- **No `/dev/null` or `/tmp` on Windows.** Discard a child's output with `DINO_STDIO_NULL`, and make temporary files with `tmpfile()`, or with `mkstemp` in the directory [`dino_path_temp`](fs.md#the-temporary-directory-and-the-programs-own-path) names.
 
 ## Programs started without stdio
 
