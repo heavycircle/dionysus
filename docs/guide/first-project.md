@@ -102,11 +102,14 @@ dino build --all
     build/x86_64/hello (7.3 KiB)
 
 ==> summary: 7 succeeded, 0 failed
-    ok       arm
-    ok       arm64
+    ok       arm     7.5 KiB
+    ok       arm64   7.5 KiB
 ...
-    ok       x86_64
+    ok       win64  57.5 KiB
+    ok       x86_64  7.3 KiB
 ```
+
+The summary repeats each target's size, so the targets can be compared at a glance. With several programs, it gives their count and total size.
 
 Each target gets its own `build/<target>/` directory. The Linux binaries are fully static, so they
 run on any Linux kernel for their architecture with nothing installed. The Windows ones are
