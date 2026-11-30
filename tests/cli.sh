@@ -2056,6 +2056,40 @@ case_color() {
     ! grep -q 'Configuring' out || { echo "reconfigured"; cat -v out; return 1; }
 }
 
+# `dino completions` installs for the shell in SHELL, where that shell looks,
+# replaces only its own file, and dino doctor says how things stand.
+case_completions_install() {
+    local home=$work/completions_home
+    rm -rf "$home"
+    as() { env -u XDG_DATA_HOME -u XDG_CONFIG_HOME HOME="$home" SHELL="$1" "${@:2}"; }
+    as /bin/bash dino completions >out 2>&1 || { cat out; return 1; }
+    [[ -f $home/.local/share/bash-completion/completions/dino ]] || { cat out; return 1; }
+    as /usr/bin/fish env XDG_CONFIG_HOME="$home/config" dino completions >out 2>&1 || { cat out; return 1; }
+    [[ -f $home/config/fish/completions/dino.fish ]] || { cat out; return 1; }
+    as /bin/zsh dino completions >out 2>&1 || { cat out; return 1; }
+    [[ -f $home/.zfunc/_dino ]] || { cat out; return 1; }
+    # shellcheck disable=SC2016
+    grep -qF 'fpath=(~/.zfunc $fpath)' out || { cat out; return 1; }
+    as /bin/bash dino doctor >out 2>&1
+    grep -q '\[ ok \] completions' out || { cat out; return 1; }
+    # Again: its own file is replaced; one it didn't write is left alone.
+    as /bin/zsh dino completions >out 2>&1 || { cat out; return 1; }
+    echo mine >"$home/.zfunc/_dino"
+    as /bin/zsh dino completions >out 2>&1 && { echo "replaced a file dino didn't write"; return 1; }
+    [[ $(cat "$home/.zfunc/_dino") == mine ]] || return 1
+    as /bin/zsh dino doctor >out 2>&1
+    grep -q "wasn't written by dino" out || { cat out; return 1; }
+    rm "$home/config/fish/completions/dino.fish"
+    as /usr/bin/fish env XDG_CONFIG_HOME="$home/config" dino doctor >out 2>&1
+    grep -q 'not installed' out || { cat out; return 1; }
+    # A shell without completions fails; an unknown name is a usage error.
+    as /bin/tcsh dino completions >/dev/null 2>&1
+    [[ $? == 1 ]] || return 1
+    dino completions pwsh >/dev/null 2>&1
+    [[ $? == 2 ]] || return 1
+    [[ $(dino completions bash | head -n 1) == "# bash completion for dino"* ]]
+}
+
 cases=("$@")
 if ((${#cases[@]} == 0)); then
     while read -r c; do cases+=("$c"); done < <(declare -F | sed -n 's/^declare -f case_//p')

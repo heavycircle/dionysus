@@ -100,6 +100,14 @@ jobs:
       - name: Oldest supported CMake
         run: zig build && tests/cmake-minimum.sh
 
+      # What the completion scripts offer, in bash, fish and zsh. Ubuntu's fish
+      # (3.7) is older than most contributors'.
+      - name: Shell completions
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fish zsh
+          zig build && DINO_REQUIRE_SHELLS=1 tests/completions.sh
+
   # Named for the target and how its binaries run: natively, under qemu-user
   # or under wine. The amd64 image runs everything; the arm64 image, on an arm
   # runner, runs arm64 natively.
