@@ -21,6 +21,10 @@ child_stdout_to_stderr: bool = false,
 /// The last child's exit code in full: on Windows it is 32 bits, which the
 /// u8 that exec returns can't hold (a crash is 0xC0000005).
 last_status: u32 = 0,
+/// Whether `out` and `err` take ANSI colors (detectColor), each followed
+/// when `out` is pointed at stderr (outToStderr).
+out_color: bool = false,
+err_color: bool = false,
 
 /// Returned after a message has already been shown to the user. Usage is a
 /// mistake on the command line (exit 2), Reported any other failure (exit 1).
@@ -32,19 +36,128 @@ pub fn print(ctx: *Ctx, comptime fmt: []const u8, args: anytype) void {
 }
 
 pub fn step(ctx: *Ctx, comptime fmt: []const u8, args: anytype) void {
-    ctx.print("==> " ++ fmt ++ "\n", args);
+    const s = Style.step;
+    ctx.print("{s}==>{s} {s}" ++ fmt ++ "{s}\n", .{ s.on(ctx.out_color), s.off(ctx.out_color), Style.bold.on(ctx.out_color) } ++ args ++ .{s.off(ctx.out_color)});
 }
 
 pub fn warn(ctx: *Ctx, comptime fmt: []const u8, args: anytype) void {
-    ctx.out.flush() catch {};
-    ctx.err.print("warning: " ++ fmt ++ "\n", args) catch {};
-    ctx.err.flush() catch {};
+    ctx.labeled(.warning, "warning:", fmt, args);
 }
 
 pub fn errorMessage(ctx: *Ctx, comptime fmt: []const u8, args: anytype) void {
+    ctx.labeled(.failure, "error:", fmt, args);
+}
+
+fn labeled(ctx: *Ctx, style: Style, comptime label: []const u8, comptime fmt: []const u8, args: anytype) void {
     ctx.out.flush() catch {};
-    ctx.err.print("error: " ++ fmt ++ "\n", args) catch {};
+    ctx.err.print("{s}" ++ label ++ "{s} " ++ fmt ++ "\n", .{ style.on(ctx.err_color), style.off(ctx.err_color) } ++ args) catch {};
     ctx.err.flush() catch {};
+}
+
+/// What dino's own lines are colored with: status words as CMake and clang
+/// color them, warnings yellow as in CMake.
+pub const Style = enum {
+    bold,
+    step,
+    success,
+    failure,
+    warning,
+
+    pub fn on(style: Style, color: bool) []const u8 {
+        if (!color) return "";
+        return switch (style) {
+            .bold => "\x1b[1m",
+            .step => "\x1b[1;34m",
+            .success => "\x1b[32m",
+            .failure => "\x1b[1;31m",
+            .warning => "\x1b[1;33m",
+        };
+    }
+
+    pub fn off(_: Style, color: bool) []const u8 {
+        return if (color) "\x1b[0m" else "";
+    }
+};
+
+/// `text` in a style for stdout, padded to `width` columns: the escape codes
+/// take no room on the screen, so `{s:<8}` would pad too little.
+pub fn paint(ctx: *Ctx, style: Style, text: []const u8, width: usize) []const u8 {
+    return ctx.sprint("{s}{s}{s}{s}", .{ style.on(ctx.out_color), text, style.off(ctx.out_color), ctx.spaces(width -| text.len) });
+}
+
+pub fn spaces(ctx: *Ctx, n: usize) []const u8 {
+    const buf = ctx.arena.alloc(u8, n) catch @panic("OOM");
+    @memset(buf, ' ');
+    return buf;
+}
+
+/// Colors for a stream: only a terminal that takes ANSI codes (on Windows,
+/// a console that virtual terminal processing could be turned on for).
+/// NO_COLOR (https://no-color.org) turns them off; CLICOLOR_FORCE turns them
+/// on for logs that render them, such as GitHub Actions'.
+pub fn detectColor(ctx: *Ctx, file: Io.File) bool {
+    return colorChoice(ctx.env) orelse if (file.enableAnsiEscapeCodes(ctx.io)) |_| true else |_| false;
+}
+
+/// The environment's say, or null to ask the terminal.
+pub fn colorChoice(env: *const std.process.Environ.Map) ?bool {
+    if (nonEmpty(env.get("NO_COLOR")) != null) return false;
+    if (nonEmpty(env.get("CLICOLOR_FORCE"))) |v| {
+        if (!std.mem.eql(u8, v, "0")) return true;
+    }
+    if (std.mem.eql(u8, env.get("TERM") orelse "", "dumb")) return false;
+    return null;
+}
+
+test colorChoice {
+    var env: std.process.Environ.Map = .init(std.testing.allocator);
+    defer env.deinit();
+    try std.testing.expectEqual(@as(?bool, null), colorChoice(&env));
+    try env.put("CLICOLOR_FORCE", "1");
+    try std.testing.expectEqual(@as(?bool, true), colorChoice(&env));
+    try env.put("CLICOLOR_FORCE", "0");
+    try std.testing.expectEqual(@as(?bool, null), colorChoice(&env));
+    try env.put("CLICOLOR_FORCE", "1");
+    try env.put("NO_COLOR", "1");
+    try std.testing.expectEqual(@as(?bool, false), colorChoice(&env));
+    // An empty NO_COLOR doesn't count (no-color.org).
+    try env.put("NO_COLOR", "");
+    try std.testing.expectEqual(@as(?bool, true), colorChoice(&env));
+    _ = env.swapRemove("CLICOLOR_FORCE");
+    try env.put("TERM", "dumb");
+    try std.testing.expectEqual(@as(?bool, false), colorChoice(&env));
+}
+
+/// The environment for CMake, ninja and ctest, which write to the stream
+/// dino's lines go to: colors as those lines have them. Ninja reads
+/// CLICOLOR_FORCE but not NO_COLOR; the compiler launcher Dino.cmake sets up
+/// reads DINO_COLOR.
+pub fn toolEnv(ctx: *Ctx) *std.process.Environ.Map {
+    const env = ctx.arena.create(std.process.Environ.Map) catch @panic("OOM");
+    env.* = ctx.env.clone(ctx.arena) catch @panic("OOM");
+    if (ctx.out_color) {
+        env.put("DINO_COLOR", "1") catch @panic("OOM");
+    } else {
+        _ = env.swapRemove("DINO_COLOR");
+        _ = env.swapRemove("CLICOLOR_FORCE");
+    }
+    return env;
+}
+
+pub const SavedOut = struct { out: *Io.Writer, color: bool };
+
+/// dino's own lines go to stderr until restoreOut, when stdout is someone
+/// else's: the program's in `dino run`, the compiler's in `dino cc`.
+pub fn outToStderr(ctx: *Ctx) SavedOut {
+    const saved: SavedOut = .{ .out = ctx.out, .color = ctx.out_color };
+    ctx.out = ctx.err;
+    ctx.out_color = ctx.err_color;
+    return saved;
+}
+
+pub fn restoreOut(ctx: *Ctx, saved: SavedOut) void {
+    ctx.out = saved.out;
+    ctx.out_color = saved.color;
 }
 
 pub fn fail(ctx: *Ctx, comptime fmt: []const u8, args: anytype) Error {

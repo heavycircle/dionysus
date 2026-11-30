@@ -50,6 +50,10 @@ Each target builds in `build/<target>/`, and `dino build` lists what it produced
     build/arm64/hello (6.3 KiB)
 ```
 
+With several targets, a summary at the end repeats each one's size (the total, with the count, when the project has several programs), so `dino build --all` compares the targets side by side.
+
+In a terminal, dino's own lines and the compiler's errors and warnings are in color. Piped or redirected, they're plain. `NO_COLOR` turns colors off and `CLICOLOR_FORCE=1` turns them on for CI logs ([environment variables](install.md#environment-variables)). Colors never start a build over: a build in a terminal after a piped one reuses everything. On a Windows host, compiler errors stay plain.
+
 Test executables (from `dino_test()`) aren't part of it: `dino build` and `dino run` build only the project's own programs, and [`dino test`](testing.md) builds the tests. Their sources are still in `compile_commands.json`, so editors know them.
 
 The Linux binaries are static ELF files linked against musl. They run on any Linux kernel for their

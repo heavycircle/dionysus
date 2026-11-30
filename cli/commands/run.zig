@@ -80,11 +80,10 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         try existingExecutables(ctx, opts)
     else blk: {
         // stdout is the program's alone, so `dino run | jq` sees only its output.
-        const out = ctx.out;
-        ctx.out = ctx.err;
+        const saved = ctx.outToStderr();
         ctx.child_stdout_to_stderr = true;
         const results = try build.buildTargets(ctx, opts);
-        ctx.out = out;
+        ctx.restoreOut(saved);
         ctx.child_stdout_to_stderr = false;
         if (ctx.interruptedCode()) |code| return code;
         if (!results[0].ok) return 1;
@@ -181,6 +180,10 @@ fn names(ctx: *Ctx, executables: []const cmake.Executable) []const u8 {
 pub fn quietWine(ctx: *Ctx) Ctx.Error!*const std.process.Environ.Map {
     const env = ctx.arena.create(std.process.Environ.Map) catch @panic("OOM");
     env.* = ctx.env.clone(ctx.arena) catch @panic("OOM");
-    if (env.get("WINEDEBUG") == null) env.put("WINEDEBUG", "-all") catch @panic("OOM");
+    quieten(env);
     return env;
+}
+
+pub fn quieten(env: *std.process.Environ.Map) void {
+    if (env.get("WINEDEBUG") == null) env.put("WINEDEBUG", "-all") catch @panic("OOM");
 }

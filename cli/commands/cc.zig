@@ -122,6 +122,11 @@ fn run(ctx: *Ctx, raw: []const []const u8, language: Language) Ctx.Error!u8 {
     argv.appendSlice(ctx.arena, &.{ flags.compiler, language.driver() }) catch @panic("OOM");
     argv.appendSlice(ctx.arena, kind.compile) catch @panic("OOM");
     if (linking) argv.appendSlice(ctx.arena, kind.link_before) catch @panic("OOM");
+    // clang reads neither NO_COLOR nor CLICOLOR_FORCE; left alone, it colors
+    // when stderr is a terminal.
+    if (Ctx.colorChoice(ctx.env)) |color| {
+        argv.append(ctx.arena, if (color) "-fdiagnostics-color=always" else "-fdiagnostics-color=never") catch @panic("OOM");
+    }
     argv.appendSlice(ctx.arena, user.items) catch @panic("OOM");
     // The SDK's libraries after the user's objects, which use them.
     if (linking) argv.appendSlice(ctx.arena, kind.link_after) catch @panic("OOM");
@@ -207,9 +212,8 @@ const flags_file = "dino-cc.json";
 /// missing or out of date. Messages of the setup go to stderr: stdout is the
 /// compiler's.
 fn ensure(ctx: *Ctx, target: Target, mode: cmake.Mode, language: Language) Ctx.Error!Flags {
-    const out = ctx.out;
-    ctx.out = ctx.err;
-    defer ctx.out = out;
+    const stdout = ctx.outToStderr();
+    defer ctx.restoreOut(stdout);
 
     const sdk = try sdk_cache.path(ctx);
     const zig = build.zigVersion(ctx);
@@ -362,8 +366,14 @@ fn compileCommand(ctx: *Ctx, build_dir: []const u8, source: []const u8) Ctx.Erro
         return ctx.fail("unexpected data in {s}", .{path});
     for (entries) |e| {
         if (!std.mem.eql(u8, std.fs.path.basename(e.file), source)) continue;
-        if (e.arguments) |a| return a;
-        if (e.command) |c| return compdb.splitCommand(ctx.arena, c) catch return ctx.fail("unexpected command in {s}", .{path});
+        const args = e.arguments orelse if (e.command) |c|
+            compdb.splitCommand(ctx.arena, c) catch return ctx.fail("unexpected command in {s}", .{path})
+        else
+            continue;
+        // From `zig cc` on: launchers (dino's color wrapper, ccache) aren't
+        // the compiler.
+        const z = compdb.zigCompile(args) orelse return ctx.fail("no zig cc in the compile command for {s} in {s}", .{ source, path });
+        return args[z.rest - 2 ..];
     }
     return ctx.fail("no compile command for {s} in {s}", .{ source, path });
 }

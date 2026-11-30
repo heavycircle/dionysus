@@ -142,11 +142,11 @@ pub fn parseProbe(arena: std.mem.Allocator, stderr: []const u8) !Probe {
 /// The zig subcommand an entry compiles with, named as on the command line.
 const Driver = enum { cc, @"c++" };
 
-const ZigCompile = struct { driver: Driver, rest: usize };
+pub const ZigCompile = struct { driver: Driver, rest: usize };
 
 /// Where `zig cc`/`zig c++` starts in an entry, after any launcher (ccache,
 /// CMAKE_<LANG>_COMPILER_LAUNCHER), or null when the entry isn't one.
-fn zigCompile(args: []const []const u8) ?ZigCompile {
+pub fn zigCompile(args: []const []const u8) ?ZigCompile {
     for (0..args.len -| 1) |i| {
         if (!isZig(args[i])) continue;
         const driver = std.meta.stringToEnum(Driver, args[i + 1]) orelse return null;

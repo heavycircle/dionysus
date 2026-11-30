@@ -121,6 +121,8 @@ All required tools found.
 | `DINO_SDK_PATH`     | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                            |
 | `DINO_SDK_PREBUILT` | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)). |
 | `DINO_LIBRARY_PATH` | [Organization libraries](libraries.md) every project can link.                                                                                |
+| `NO_COLOR`          | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                  |
+| `CLICOLOR_FORCE`    | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.             |
 | `CFLAGS`            | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                       |
 
 Next: [your first project](first-project.md).

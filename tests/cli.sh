@@ -14,6 +14,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export DINO_SDK_PATH=$repo/sdk DINO_HOME=${DINO_HOME:-$work/home}
+# The cases grep plain output; case_color sets these itself.
+unset NO_COLOR CLICOLOR_FORCE
 
 # A fresh project in $work/<name>, without configuring it.
 project() {
@@ -300,8 +302,8 @@ endif()' >>CMakeLists.txt
     local code=$?
     [[ $code == 1 ]] || { echo "exit $code"; cat out; return 1; }
     grep -q '^    FAILED   i386$' out || { cat out; return 1; }
-    grep -q '^    ok       x86_64$' out || { cat out; return 1; }
-    grep -q '^    ok       arm64$' out || { cat out; return 1; }
+    grep -Eq '^    ok       x86_64 +[0-9.]+ KiB$' out || { cat out; return 1; }
+    grep -Eq '^    ok       arm64  +[0-9.]+ KiB$' out || { cat out; return 1; }
     [[ -x build/x86_64/one_fails && -x build/arm64/one_fails ]]
 }
 
@@ -2005,6 +2007,53 @@ case_cc_usage() {
         code=$?
         [[ $code == 2 ]] || { echo "dino $cmd: exit $code"; return 1; }
     done
+}
+
+# The summary of several targets ends with each one's size, in a column:
+# the programs only, not the tests, and a count when there are several.
+case_summary_sizes() {
+    single summary_sizes
+    sum_program a.c
+    sum_program b.c
+    printf '#include <utest.h>\nUTEST(a, b) { EXPECT_TRUE(1); }\nUTEST_MAIN()\n' >a_test.c
+    dino build x86_64 win64 >out 2>&1 || { cat out; return 1; }
+    grep -Eq '^    ok       x86_64 +2 programs, [0-9.]+ KiB$' out || { cat out; return 1; }
+    grep -Eq '^    ok       win64  +2 programs, [0-9.]+ KiB$' out || { cat out; return 1; }
+    # Right-aligned: both lines end in the same column.
+    [[ $(grep -E '^    ok ' out | awk '{ print length($0) }' | sort -u | wc -l) == 1 ]] || { cat out; return 1; }
+    dino build x86_64 i386 a.c >out 2>&1 || { cat out; return 1; }
+    grep -Eq '^    ok       i386   +[0-9.]+ KiB$' out || { cat out; return 1; }
+}
+
+# Colors only in a terminal, CLICOLOR_FORCE for logs, and NO_COLOR over
+# both: dino's own lines, compiler errors in a build, and dino cc's.
+case_color() {
+    single color
+    sum_program good.c
+    printf 'int main(void) { return y; }\n' >bad.c
+    local esc=$'\e['
+    dino build x86_64 i386 good.c >out 2>&1 || { cat out; return 1; }
+    ! grep -qF "$esc" out || { echo "colors in a pipe"; cat -v out; return 1; }
+    CLICOLOR_FORCE=1 dino build x86_64 i386 good.c >out 2>&1 || { cat -v out; return 1; }
+    grep -qF "${esc}1;34m==>" out || { cat -v out; return 1; }
+    grep -qF "    ${esc}32mok${esc}0m " out || { cat -v out; return 1; }
+    CLICOLOR_FORCE=1 dino build bad.c >out 2>&1 && { echo "bad.c built"; return 1; }
+    grep -qF "${esc}0;1;31merror: " out || { echo "compiler error without color"; cat -v out; return 1; }
+    grep -q "use of undeclared identifier 'y'" out || { cat -v out; return 1; }
+    CLICOLOR_FORCE=1 dino cc -c bad.c -o bad.o >out 2>&1 && return 1
+    grep -qF "${esc}0;1;31merror: " out || { echo "dino cc without color"; cat -v out; return 1; }
+    CLICOLOR_FORCE=1 dino doctor >out 2>&1
+    grep -qF "[${esc}32m ok ${esc}0m] zig" out || { cat -v out; return 1; }
+    CLICOLOR_FORCE=1 dino build nosuch >out 2>&1
+    grep -qF "${esc}1;31merror:${esc}0m unknown target" out || { cat -v out; return 1; }
+    # NO_COLOR wins, for dino, the compiler and dino cc alike.
+    NO_COLOR=1 CLICOLOR_FORCE=1 dino build x86_64 bad.c good.c >out 2>&1 && return 1
+    NO_COLOR=1 CLICOLOR_FORCE=1 dino cc -c bad.c -o bad.o >>out 2>&1 && return 1
+    grep -q "use of undeclared identifier 'y'" out || { cat -v out; return 1; }
+    ! grep -qF "$esc" out || { echo "colors with NO_COLOR"; cat -v out; return 1; }
+    # Neither starts the build over.
+    CLICOLOR_FORCE=1 dino build -v good.c >out 2>&1 || { cat -v out; return 1; }
+    ! grep -q 'Configuring' out || { echo "reconfigured"; cat -v out; return 1; }
 }
 
 cases=("$@")
