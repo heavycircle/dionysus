@@ -61,6 +61,9 @@ pub const Result = struct {
     cfg: cmake.Config,
     ok: bool,
     executables: []const cmake.Executable = &.{},
+    /// The programs this command built, tests left out, and their total size.
+    programs: usize = 0,
+    bytes: u64 = 0,
 };
 
 pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
@@ -104,7 +107,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     if (results.len > 1) {
         ctx.print("\n", .{});
         ctx.step("summary: {d} succeeded, {d} failed", .{ results.len - failed, failed });
-        for (results) |r| ctx.print("    {s:<8} {s}\n", .{ if (r.ok) "ok" else "FAILED", r.cfg.target.name });
+        printSummary(ctx, results);
     }
     return if (failed == 0) 0 else 1;
 }
@@ -187,7 +190,15 @@ pub fn buildTargets(ctx: *Ctx, opts: Options) Ctx.Error![]const Result {
             if (!exe.built or (exe.is_test and !opts.run.tests)) continue;
             // Built before, but not by this command.
             if (opts.run.build_targets.len != 0 and !contains(opts.run.build_targets, exe.name)) continue;
-            ctx.print("    {s} ({s})\n", .{ exe.path, size(ctx, exe.path) });
+            const stat = Io.Dir.cwd().statFile(ctx.io, exe.path, .{}) catch {
+                ctx.print("    {s} (missing)\n", .{exe.path});
+                continue;
+            };
+            ctx.print("    {s} ({s})\n", .{ exe.path, formatSize(ctx.arena, stat.size) });
+            if (!exe.is_test) {
+                result.programs += 1;
+                result.bytes += stat.size;
+            }
         }
     }
     return results;
@@ -312,9 +323,32 @@ fn exportCompileCommands(ctx: *Ctx, cfg: cmake.Config, project: []const u8) void
     compdb.write(ctx, src, ctx.join(&.{ project, "compile_commands.json" }), cfg.target.triple, cfg.sdk);
 }
 
-fn size(ctx: *Ctx, path: []const u8) []const u8 {
-    const stat = Io.Dir.cwd().statFile(ctx.io, path, .{}) catch return "missing";
-    return formatSize(ctx.arena, stat.size);
+/// A line per target, with what it built for those that did: `--all` ends
+/// with the sizes side by side.
+fn printSummary(ctx: *Ctx, results: []const Result) void {
+    const sizes = ctx.arena.alloc([]const u8, results.len) catch @panic("OOM");
+    var name_width: usize = 0;
+    var size_width: usize = 0;
+    for (results, sizes) |r, *text| {
+        text.* = if (!r.ok or r.programs == 0)
+            ""
+        else if (r.programs == 1)
+            formatSize(ctx.arena, r.bytes)
+        else
+            ctx.sprint("{d} programs, {s}", .{ r.programs, formatSize(ctx.arena, r.bytes) });
+        name_width = @max(name_width, r.cfg.target.name.len);
+        size_width = @max(size_width, text.len);
+    }
+    for (results, sizes) |r, text| {
+        const label = if (r.ok) ctx.paint(.success, "ok", 8) else ctx.paint(.failure, "FAILED", 8);
+        if (text.len == 0) {
+            ctx.print("    {s} {s}\n", .{ label, r.cfg.target.name });
+        } else {
+            const name_pad = name_width - r.cfg.target.name.len;
+            const size_pad = size_width - text.len;
+            ctx.print("    {s} {s}{s} {s}{s}\n", .{ label, r.cfg.target.name, ctx.spaces(name_pad), ctx.spaces(size_pad), text });
+        }
+    }
 }
 
 pub fn formatSize(arena: std.mem.Allocator, bytes: u64) []const u8 {
