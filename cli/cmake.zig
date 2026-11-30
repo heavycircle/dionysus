@@ -224,7 +224,7 @@ pub fn configure(ctx: *Ctx, cfg: Config, opts: RunOptions) Ctx.Error!bool {
     argv.appendSlice(ctx.arena, cfg.extra) catch @panic("OOM");
 
     if (opts.verbose) ctx.print("$ {s}\n", .{commandLine(ctx, argv.items)});
-    if (try ctx.exec(argv.items, .{}) != 0) return false;
+    if (try ctx.exec(argv.items, .{ .env = ctx.toolEnv() }) != 0) return false;
 
     // A build type given with `--` is what the next command keeps.
     var done = cfg;
@@ -266,7 +266,7 @@ pub fn build(ctx: *Ctx, cfg: Config, opts: RunOptions) Ctx.Error!bool {
         argv.append(ctx.arena, "--verbose") catch @panic("OOM");
         ctx.print("$ {s}\n", .{commandLine(ctx, argv.items)});
     }
-    return try ctx.exec(argv.items, .{}) == 0;
+    return try ctx.exec(argv.items, .{ .env = ctx.toolEnv() }) == 0;
 }
 
 /// The command as it can be pasted into a shell: arguments with spaces, `;`

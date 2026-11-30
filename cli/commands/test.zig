@@ -152,11 +152,11 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         ctx.step("summary: {d} passed, {d} failed, {d} skipped", .{ results.len - failed - skipped, failed, skipped });
         for (results, outcomes) |r, outcome| {
             const label = switch (outcome) {
-                .ok => "ok",
-                .failed => "FAILED",
-                .skipped => "skipped",
+                .ok => ctx.paint(.success, "ok", 8),
+                .failed => ctx.paint(.failure, "FAILED", 8),
+                .skipped => ctx.paint(.warning, "skipped", 8),
             };
-            ctx.print("    {s:<8} {s}\n", .{ label, r.cfg.target.name });
+            ctx.print("    {s} {s}\n", .{ label, r.cfg.target.name });
         }
     }
     return if (failed == 0) 0 else 1;
@@ -186,6 +186,7 @@ fn ctest(
     // Before `extra`: ctest takes the last --timeout, so one after `--` still wins.
     argv.appendSlice(ctx.arena, &.{ "--timeout", ctx.sprint("{d}", .{timeout_s}) }) catch @panic("OOM");
     argv.appendSlice(ctx.arena, extra) catch @panic("OOM");
-    const env = if (targets.runnerFor(t) == .wine) try run.quietWine(ctx) else null;
+    const env = ctx.toolEnv();
+    if (targets.runnerFor(t) == .wine) run.quieten(env);
     return try ctx.exec(argv.items, .{ .cwd = build_dir, .env = env }) == 0;
 }

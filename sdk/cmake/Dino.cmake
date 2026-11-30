@@ -20,6 +20,30 @@ else()
     get_directory_property(DINO_SDK_VERSION DIRECTORY "${DINO_SDK_PATH}" DEFINITION DinoSDK_VERSION)
 endif()
 
+# Compiler diagnostics in color when dino's output is a terminal. Ninja always
+# pipes the compiler, so clang never sees the terminal itself. dino says so
+# through DINO_COLOR when it builds, not with a flag at configure, which would
+# reconfigure each time a piped build follows one in a terminal. Only
+# -fdiagnostics-color=always works: zig cc ignores -fcolor-diagnostics (and so
+# CMAKE_COLOR_DIAGNOSTICS). Not on Windows hosts, where the wrapper would be a
+# .cmd file, and cmd.exe can't pass every argument on unchanged.
+if(DINO_ZIG AND NOT CMAKE_HOST_WIN32)
+    set(_dino_color "${CMAKE_BINARY_DIR}/CMakeFiles/dino-tools/color")
+    file(WRITE "${_dino_color}" "#!/bin/sh\n[ -n \"$DINO_COLOR\" ] && exec \"$@\" -fdiagnostics-color=always\nexec \"$@\"\n")
+    file(CHMOD "${_dino_color}"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+    # In front of a launcher of the project's own, such as ccache.
+    foreach(_dino_lang C CXX)
+        list(FIND CMAKE_${_dino_lang}_COMPILER_LAUNCHER "${_dino_color}" _dino_found)
+        if(_dino_found EQUAL -1)
+            list(PREPEND CMAKE_${_dino_lang}_COMPILER_LAUNCHER "${_dino_color}")
+        endif()
+    endforeach()
+    unset(_dino_found)
+    unset(_dino_lang)
+    unset(_dino_color)
+endif()
+
 function(dino_executable name)
     add_executable(${name} ${ARGN})
     target_link_libraries(${name} PRIVATE dino_util dino__utf8)

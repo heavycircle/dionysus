@@ -143,7 +143,8 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
 }
 
 fn report(ctx: *Ctx, ok: bool, name: []const u8, detail: []const u8) void {
-    ctx.print("  [{s}] {s:<10} {s}\n", .{ if (ok) " ok " else "MISS", name, detail });
+    const status = if (ok) ctx.paint(.success, " ok ", 0) else ctx.paint(.failure, "MISS", 0);
+    ctx.print("  [{s}] {s:<10} {s}\n", .{ status, name, detail });
 }
 
 /// What the tool prints for its version, or null when it can't be started or

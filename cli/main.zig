@@ -61,6 +61,8 @@ const usage = blk: {
         \\    DINO_SDK_PATH      Build against this SDK checkout instead of the embedded one
         \\    DINO_LIBRARY_PATH  Library directories every project can link (like PATH)
         \\    DINO_SDK_PREBUILT  1: build the SDK once per target and import it in every project
+        \\    NO_COLOR           Set (not empty): no colors, even in a terminal
+        \\    CLICOLOR_FORCE     Set (not 0): colors even when not a terminal, for CI logs
         \\
     ;
     break :blk text;
@@ -85,6 +87,8 @@ pub fn main(init: std.process.Init) !u8 {
         .out = &stdout_writer.interface,
         .err = &stderr_writer.interface,
     };
+    ctx.out_color = ctx.detectColor(.stdout());
+    ctx.err_color = ctx.detectColor(.stderr());
     defer ctx.out.flush() catch {};
 
     return dispatch(&ctx, args[1..]) catch |err| switch (err) {
