@@ -1,6 +1,6 @@
 # Single files
 
-Small programs, such as an Advent of Code day, a quick experiment or a one-file tool, don't need a project. In a folder without a `CMakeLists.txt`, every C or C++ file is a program of its own, and `dino build`, `run` and `test` take the file:
+Small programs, such as an Advent of Code day, a quick experiment or a one-file tool, don't need a project. (For a build system of your own, see [`dino cc`](#with-another-build-system).) In a folder without a `CMakeLists.txt`, every C or C++ file is a program of its own, and `dino build`, `run` and `test` take the file:
 
 ```sh
 dino run day01.c < input.txt          # build for this machine, then run
@@ -82,6 +82,25 @@ UTEST_MAIN()
 - **Give the solution functions that take the input as a string** (or numbers), and keep reading it in `main()`. A test can then pass the puzzle's example straight in. `fmemopen`, which would turn a string into a `FILE *`, doesn't exist on Windows.
 - **The leak check** applies as in any test: memory the solution allocates and doesn't free fails the test on Linux targets ([Testing](testing.md#the-leak-check)).
 - `dino test` builds only the tests, so a solution that doesn't compile yet fails its own test, nothing else.
+
+## With another build system
+
+`dino cc` and `dino c++` are `zig cc` and `zig c++` with the SDK, for a Makefile, a script, or any build system that takes a compiler command:
+
+```sh
+dino cc day01.c -o day01                        # this machine, release
+dino cc -target win64 -O2 day01.c -o day01.exe  # dino's target names, or zig triples
+dino cc --debug -target arm64 -c a.c            # compile only, debug flags
+dino cc --test day01_test.c -o day01_test       # a utest.h test, with the leak check
+dino c++ -target ppc main.cpp -o main           # C++
+make CC="dino cc -target arm64"                 # a Makefile, unchanged
+```
+
+- **What it adds:** the SDK's include paths, definitions and portability warnings, and the build flags of a dino project (release by default, `--debug` for debug). When linking, the SDK's libraries, its startup code and, for Windows, the UTF-8 manifest. It's exactly what `dino build` gives a project: the first use of a target and build type configures a small reference program in dino's cache and keeps the commands CMake generated for it (a few seconds, and nothing printed on stdout).
+- **Your arguments win:** they come after dino's flags, so `-O2`, `-g` or `-UNDEBUG` override the defaults. `-target` (or `--target=`), `--debug`, `--release` and `--test` are dino's; everything else goes to zig as it is.
+- **Compiling or linking:** `-c`, `-S`, `-E`, or `-M`/`-MM` alone only compile. Anything else links. Dependency files (`-MD`, `-MF`) work as usual.
+- **Output names:** the output is named exactly as `-o` says. dino adds no `.exe` for Windows, since make expects the file it named; write `-o day01.exe` if you want one.
+- **The cache:** the flags live next to the prebuilt SDK they link, so `dino cache clean` removes old ones with it.
 
 ## Growing into a project
 

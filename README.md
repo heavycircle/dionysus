@@ -106,7 +106,7 @@ dino run win64 day01.c < input.txt    # the same under wine
 dino build --all day01.c              # every target
 ```
 
-[docs/guide/single-files.md](docs/guide/single-files.md) covers tests, folders of several files, and `dino cache`, which shows and cleans dino's cache.
+For a Makefile or any other build system, `dino cc` and `dino c++` are `zig cc` and `zig c++` with the SDK: `make CC="dino cc -target arm64"`. [docs/guide/single-files.md](docs/guide/single-files.md) covers tests, folders of several files, `dino cc`, and `dino cache`, which shows and cleans dino's cache.
 
 ### Existing projects
 

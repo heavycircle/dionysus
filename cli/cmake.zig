@@ -113,7 +113,7 @@ fn recorded(ctx: *Ctx, cfg: Config) Recorded {
 
 /// Hashed with the mtimes of the files CMake reads only on a first configure,
 /// so editing an SDK checkout (DINO_SDK_PATH) takes effect too.
-fn sdkIdentity(ctx: *Ctx, cfg: Config) []const u8 {
+pub fn sdkIdentity(ctx: *Ctx, cfg: Config) []const u8 {
     var hasher = std.hash.Wyhash.init(0);
     for ([_][]const u8{ "toolchain.cmake", "flags.cmake" }) |name| {
         const stat = Io.Dir.cwd().statFile(ctx.io, ctx.join(&.{ cfg.sdk, "cmake", name }), .{}) catch continue;

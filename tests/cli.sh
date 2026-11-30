@@ -1918,6 +1918,95 @@ case_cache() {
     [[ $? == 2 ]]
 }
 
+# dino cc: a program compiled and linked with the SDK, stdout left to the
+# compiler, the user's flags after dino's, and compiling and linking apart.
+case_cc_compile_and_link() {
+    single cc_basic
+    sum_program day.c
+    cat >sdk_use.c <<'C'
+#include <stdio.h>
+#include <dino/core/time.h>
+int main(void) { printf("%d\n", dino_time_monotonic_ns() > 0); return 0; }
+C
+    dino cc sdk_use.c -o sdk_use >stdout 2>stderr || { cat stderr; return 1; }
+    [[ ! -s stdout ]] || { echo "dino cc wrote to stdout:"; cat stdout; return 1; }
+    [[ $(./sdk_use) == 1 ]] || return 1
+    dino cc -c day.c -o day.o -MD -MF day.d 2>stderr || { cat stderr; return 1; }
+    [[ -f day.o && -f day.d ]] || { echo "no object or dependency file"; return 1; }
+    dino cc day.o -o day 2>stderr || { cat stderr; return 1; }
+    [[ $(echo 2 3 | ./day) == 5 ]] || return 1
+    # The user's flags come after dino's: release defines NDEBUG, -UNDEBUG wins.
+    printf '#include <stdio.h>\n#ifdef NDEBUG\nint main(void) { puts("release"); }\n#else\nint main(void) { puts("mine"); }\n#endif\n' >flags.c
+    dino cc flags.c -o flags 2>/dev/null || return 1
+    [[ $(./flags) == release ]] || { echo "release didn't define NDEBUG"; return 1; }
+    dino cc flags.c -UNDEBUG -o flags 2>/dev/null || return 1
+    [[ $(./flags) == mine ]] || { echo "-UNDEBUG didn't win"; return 1; }
+    # --debug: the debug flags, so the program keeps its symbols.
+    dino cc --debug day.c -o day_debug 2>/dev/null || return 1
+    file day_debug | grep -q 'not stripped'
+}
+
+# A Makefile drives dino cc for a foreign target; a second make is a no-op.
+case_cc_makefile() {
+    single cc_make
+    echo 'int add(int a, int b) { return a + b; }' >add.c
+    printf '#include <stdio.h>\nint add(int, int);\nint main(void) { printf("%%d\\n", add(2, 3)); return 0; }\n' >main.c
+    # shellcheck disable=SC2016 # make's variables, not the shell's
+    printf 'app: main.o add.o\n\t$(CC) $^ -o $@\n' >Makefile
+    make -s CC='dino cc -target arm' >out 2>&1 || { cat out; return 1; }
+    file app | grep -q 'ARM, EABI5' || { file app; return 1; }
+    local qemu
+    qemu=$(command -v qemu-arm || command -v qemu-arm-static) || { echo "no qemu-arm"; return 1; }
+    [[ $("$qemu" ./app) == 5 ]] || return 1
+    local again
+    again=$(make CC='dino cc -target arm' 2>&1)
+    [[ $again == *'up to date'* ]] || { echo "$again"; return 1; }
+}
+
+# Windows output gets the UTF-8 manifest, as a project's does, and the name
+# -o gives, .exe or not.
+case_cc_windows() {
+    single cc_windows
+    echo 'int main(void) { return 0; }' >main.c
+    dino cc -target win64 main.c -o main 2>stderr || { cat stderr; return 1; }
+    [[ -f main && ! -e main.exe ]] || { ls; return 1; }
+    file main | grep -q 'PE32+' || { file main; return 1; }
+    grep -aq 'activeCodePage' main
+}
+
+# --test links the test runner and the leak check; dino c++ compiles C++;
+# the SDK's portability warnings reach dino cc's builds too.
+case_cc_tests_cxx_and_warnings() {
+    single cc_more
+    printf '#include <utest.h>\nUTEST(a, passes) { ASSERT_TRUE(1); }\nUTEST_MAIN()\n' >ok_test.c
+    printf '#include <stdlib.h>\n#include <utest.h>\nvoid *volatile kept;\nUTEST(a, leaks) { kept = malloc(8); }\nUTEST_MAIN()\n' >leak_test.c
+    dino cc --test ok_test.c -o ok_test 2>/dev/null || return 1
+    ./ok_test >/dev/null || { echo "passing test failed"; return 1; }
+    dino cc --test leak_test.c -o leak_test 2>/dev/null || return 1
+    ./leak_test >out 2>&1 && { echo "the leak wasn't caught"; return 1; }
+    grep -q 'still live at exit' out || { cat out; return 1; }
+    printf '#include <cstdio>\n#include <string>\nint main() { std::string s = "cxx"; std::puts(s.c_str()); }\n' >m.cpp
+    dino c++ m.cpp -o m 2>stderr || { cat stderr; return 1; }
+    [[ $(./m) == cxx ]] || return 1
+    printf '#include <unistd.h>\nint main(void) { int p[2]; return pipe(p); }\n' >w.c
+    dino cc -c w.c -o w.o >out 2>&1 || { cat out; return 1; }
+    grep -q "'pipe' is deprecated" out || { cat out; return 1; }
+}
+
+# Nothing to compile goes to zig for the target alone; mistakes are usage
+# errors.
+case_cc_usage() {
+    single cc_usage
+    [[ $(dino cc -target win64 -dumpmachine 2>/dev/null) == x86_64-unknown-windows-gnu ]] || return 1
+    dino cc --help | grep -q 'Usage: dino cc' || return 1
+    local cmd code
+    for cmd in 'cc' 'cc -target nosuch a.c' 'cc -target'; do
+        eval "dino $cmd" >/dev/null 2>&1
+        code=$?
+        [[ $code == 2 ]] || { echo "dino $cmd: exit $code"; return 1; }
+    done
+}
+
 cases=("$@")
 if ((${#cases[@]} == 0)); then
     while read -r c; do cases+=("$c"); done < <(declare -F | sed -n 's/^declare -f case_//p')
