@@ -6,6 +6,7 @@ const sdk_cache = @import("../sdk_cache.zig");
 const prebuilt = @import("../prebuilt.zig");
 const build = @import("build.zig");
 const cache = @import("cache.zig");
+const completions = @import("completions.zig");
 const libraries = @import("../libraries.zig");
 const targets = @import("../targets.zig");
 
@@ -131,6 +132,18 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         report(ctx, true, "valgrind", p);
     } else {
         report(ctx, false, "valgrind", "not found");
+    }
+
+    ctx.print("\nShell completions (optional):\n", .{});
+    switch (completions.status(ctx)) {
+        .installed => |path| report(ctx, true, "completions", path),
+        .outdated => |path| report(ctx, false, "completions", ctx.sprint("{s} doesn't match this dino; `dino completions` updates it", .{path})),
+        .foreign => |path| report(ctx, false, "completions", ctx.sprint("{s} wasn't written by dino", .{path})),
+        .missing => |path| report(ctx, false, "completions", ctx.sprint("not installed; `dino completions` writes {s}", .{path})),
+        .unsupported => |shell| report(ctx, false, "completions", if (shell.len == 0)
+            "SHELL isn't set; `dino completions <shell>` prints a script for bash, fish or zsh"
+        else
+            ctx.sprint("none for {s}; dino has them for bash, fish and zsh", .{shell})),
     }
 
     ctx.print("\n", .{});
