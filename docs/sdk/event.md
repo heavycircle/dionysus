@@ -160,7 +160,7 @@ The other functions return `0` on success and `-1` on error (adding an item twic
   thread wakes a wait in another to include it.
 - **Stopping or handing over work:** `dino_event_wake` makes a waiting thread return a
   `DINO_EVENT_WAKE` item. Use it to stop a loop or to tell it there's work queued for it. Wakes not
-  yet reported merge into one. It is safe in a signal handler, so a `SIGINT` handler can stop a loop; save and restore `errno` around it.
+  yet reported merge into one. It is safe in a signal handler, so a `SIGINT` handler can stop a loop ([stopping on Ctrl-C](#stopping-on-ctrl-c-sigterm-or-a-closed-console)); save and restore `errno` around it.
 - **Several threads on one loop:** add sockets with `DINO_EVENT_ONESHOT`, so one event goes to one
   thread, and rearm each with `dino_event_mod_socket` once that thread has handled it. Without
   `ONESHOT`, one ready socket wakes every waiting thread on Linux but only one on Windows.
@@ -183,6 +183,53 @@ The other functions return `0` on success and `-1` on error (adding an item twic
   timer that's due at every wait still leaves room for I/O, even with `max` of 1.
 - **Timeouts per wait:** a timer is how a loop gets a deadline for one operation. For a single wait,
   `timeout_ms` is simpler.
+
+## Stopping on Ctrl-C, SIGTERM or a closed console
+
+A server should finish its work and clean up when it's asked to stop, not die mid-request. The SDK has no stop event of its own: install the system's handler and have it call `dino_event_wake`, which is safe there. The loop then sees `DINO_EVENT_WAKE` and does the cleanup on its own thread. [`shutdown_example`](../../examples/shutdown_example/main.c) is the complete program.
+
+```c
+static dino_event_loop_t loop;
+
+#ifdef _WIN32
+#include <windows.h>
+
+static BOOL WINAPI on_console_event(DWORD event)
+{
+    dino_event_wake(loop);
+    // Windows ends the process once this returns from a close, logoff or
+    // shutdown: wait here, and main returning ends it (or Windows, after ~5 s).
+    if (event == CTRL_CLOSE_EVENT || event == CTRL_LOGOFF_EVENT || event == CTRL_SHUTDOWN_EVENT)
+        for (;;)
+            dino_sleep_ms(1000);
+    return TRUE;
+}
+// at startup:
+SetConsoleCtrlHandler(on_console_event, TRUE);
+#else
+#include <signal.h>
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    int saved = errno;
+    dino_event_wake(loop);
+    errno = saved;
+}
+// at startup:
+struct sigaction sa = { .sa_handler = on_signal };
+sigemptyset(&sa.sa_mask);
+sigaction(SIGINT, &sa, NULL);  // Ctrl-C
+sigaction(SIGTERM, &sa, NULL); // kill, docker stop, systemd
+sigaction(SIGHUP, &sa, NULL);  // the terminal closed
+#endif
+```
+
+- **What stops it:** Ctrl-C, `SIGTERM` and `SIGHUP` on Linux; Ctrl-C, Ctrl-Break, closing the console window, logoff and shutdown on Windows.
+- **Why not `signal()` on Windows:** MinGW's `signal()` sees Ctrl-C (`SIGINT`) and Ctrl-Break (`SIGBREAK`) only, and nothing sends `SIGTERM`. Closing the console window ends the program without any signal; only `SetConsoleCtrlHandler` gets a say.
+- **A second Ctrl-C** while the cleanup runs wakes the loop again and is otherwise ignored. To make it force the exit, count the calls in the handler and `_exit(1)` on the second.
+- **Without an event loop,** set a `volatile sig_atomic_t` flag in the handler instead and check it in your main loop ([libc](libc.md)).
+- **Child processes** start with these signals at their defaults, not with your handlers.
 
 ## Pipes and processes
 
