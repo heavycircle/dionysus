@@ -3,8 +3,9 @@
 # notes for everything since the last release, and the ghcr.io/<repo>:nightly
 # image for linux/amd64 and linux/arm64. Runs only when ci.yml passed for main's head, and scheduled runs skip
 # when that commit is already published. The image goes first and the release
-# notes, which name the commit, last: a run that fails part-way is redone the
-# next night, and the assets are replaced in place so their URLs never 404.
+# last, deleted and created again so it sorts first with the day's date (as
+# Neovim's does): its URLs 404 for the seconds the upload takes, and a run that
+# fails part-way is redone the next night.
 name: nightly
 
 on:
@@ -46,7 +47,8 @@ jobs:
           head=$(git rev-parse HEAD)
           echo "sha=$head" >>"$GITHUB_OUTPUT"
           last=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
-          notes=$(gh release view nightly --json body --jq .body 2>/dev/null || true)
+          # A draft is a create that failed during the upload.
+          notes=$(gh release view nightly --json body,isDraft --jq 'select(.isDraft | not) | .body' 2>/dev/null || true)
           if [[ $GITHUB_EVENT_NAME == schedule && $head == "$last" && $notes == *"$head"* ]]; then
             echo "main is still at the last nightly ($head); nothing to do"
             echo "skip=true" >>"$GITHUB_OUTPUT"
@@ -214,12 +216,6 @@ jobs:
           } >"$RUNNER_TEMP/notes.md"
           git tag -f nightly HEAD
           git push -f origin refs/tags/nightly
-          if gh release view nightly >/dev/null 2>&1; then
-            gh release upload nightly dist/* --clobber
-            # Last: the skip check above looks for the commit in the notes.
-            gh release edit nightly --prerelease --verify-tag \
-              --title "dino nightly ($VERSION)" --notes-file "$RUNNER_TEMP/notes.md"
-          else
-            gh release create nightly dist/* --prerelease --verify-tag \
-              --title "dino nightly ($VERSION)" --notes-file "$RUNNER_TEMP/notes.md"
-          fi
+          gh release delete nightly --yes 2>/dev/null || true
+          gh release create nightly dist/* --prerelease --verify-tag \
+            --title "dino nightly ($VERSION)" --notes-file "$RUNNER_TEMP/notes.md"
