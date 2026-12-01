@@ -3,7 +3,7 @@
 `#include <dino/core/fs.h>` · `dino_core`
 
 Most file work needs nothing from the SDK: `fopen`, `fread`, `fwrite` and `fclose` from `stdio.h`
-behave the same on every target (see [dino vs libc](libc.md)), with UTF-8 paths on Windows too (see [UTF-8 on Windows](#utf-8-on-windows)). So do `rename` and `remove`, which the SDK makes behave on Windows as on Linux (see [renaming and removing](#renaming-and-removing)). This module covers what's left: file sizes over 2 GB, creating directories, the temporary directory and the program's own path, and stdio for programs the kernel starts.
+behave the same on every target (see [dino vs libc](libc.md)), with UTF-8 paths on Windows too (see [UTF-8 on Windows](#utf-8-on-windows)). So do `rename` and `remove`, which the SDK makes behave on Windows as on Linux (see [renaming and removing](#renaming-and-removing)), and `fsync`, which it defines there (see [writing to disk](#writing-to-disk)). This module covers what's left: file sizes over 2 GB, creating directories, the temporary directory and the program's own path, and stdio for programs the kernel starts.
 
 ## File sizes over 2 GB
 
@@ -59,6 +59,25 @@ if (rename("conf.tmp", "conf") != 0)
 - **Open files on Windows** can't be renamed or removed while open, by this program or another, unless they were opened with delete sharing, which `fopen` doesn't do. Close the file first.
 - **Replacing a directory** with `rename` works on Linux when the destination is an empty directory; Windows refuses. Rename directories only to new names.
 - **Opting out:** a project with its own Windows `rename` or `remove` sets `DINO_NO_LIBC_SHIMS` before `project()` (see [projects](../guide/projects.md)).
+
+## Writing to disk
+
+`fclose` hands the data to the operating system, which writes it to the disk later; a power cut before then loses it. `fsync` from `<unistd.h>` waits until it's on the disk. Call `fflush` first, so the bytes still in the `FILE`'s buffer reach the system too. MinGW has no `fsync`, so the SDK defines it on Windows (from 1.2), over `FlushFileBuffers`.
+
+The save from [renaming and removing](#renaming-and-removing), safe against a power cut:
+
+```c
+FILE *f = fopen("conf.tmp", "wb");
+/* ... write it ... */
+if (fflush(f) != 0 || fsync(fileno(f)) != 0 || fclose(f) != 0)
+    perror("save failed");
+else if (rename("conf.tmp", "conf") != 0)
+    perror("save failed");
+```
+
+- **Errors** are Linux's: `EBADF` for a descriptor that isn't open, and `EINVAL` for a pipe, socket or terminal, which have nothing to write to disk.
+- **A file open only for reading:** Linux flushes the file through it, but Windows flushes only through a descriptor that can write, and fails with `EBADF`. Call `fsync` on the descriptor that wrote.
+- **Opting out:** a project with its own Windows `fsync` (`#define fsync _commit`, say) keeps working; to leave the SDK's out, set `DINO_NO_LIBC_SHIMS` before `project()`.
 
 ## Creating directories
 

@@ -29,7 +29,7 @@ endif()
 set_property(TARGET dino_core APPEND PROPERTY INTERFACE_LINK_LIBRARIES dino__portability)
 
 # Windows definitions of C library calls MinGW lacks or gets wrong (rename,
-# remove, setenv, unsetenv, getentropy; sdk/src/libc), declared by the
+# remove, setenv, unsetenv, getentropy, fsync; sdk/src/libc), declared by the
 # wrappers above. A project with its own definitions sets DINO_NO_LIBC_SHIMS.
 option(DINO_NO_LIBC_SHIMS "Don't provide Windows versions of C library calls MinGW lacks or gets wrong" OFF)
 if(DINO_NO_LIBC_SHIMS)

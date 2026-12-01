@@ -4,9 +4,10 @@
 
 #include "dino_portability.h"
 
-// MinGW has no getentropy; the SDK defines it (sdk/src/libc/getentropy_win32.c).
+// MinGW has no fsync or getentropy; the SDK defines them (sdk/src/libc).
 #if defined(_WIN32) && defined(_UNISTD_H) && !defined(DINO_NO_LIBC_SHIMS) && !defined(DINO__UNISTD_SHIMS)
 #define DINO__UNISTD_SHIMS
+int fsync(int fd);
 int getentropy(void *buffer, size_t length);
 #endif
 
