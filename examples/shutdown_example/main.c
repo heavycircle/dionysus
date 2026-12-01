@@ -74,12 +74,14 @@ int main(int argc, char **argv)
     int interactive = argc > 1 && strcmp(argv[1], "wait") == 0;
 
     loop = dino_event_loop_create();
-    if (loop == DINO_INVALID_EVENT_LOOP || install_stop_handler() != 0) {
+    if (loop == DINO_INVALID_EVENT_LOOP || install_stop_handler() != 0)
+    {
         fprintf(stderr, "setup failed\n");
         return 1;
     }
     dino_event_timer_t tick = dino_event_add_timer(loop, 250, 250, NULL);
-    if (tick == DINO_INVALID_EVENT_TIMER) {
+    if (tick == DINO_INVALID_EVENT_TIMER)
+    {
         fprintf(stderr, "timer failed\n");
         return 1;
     }
@@ -87,14 +89,17 @@ int main(int argc, char **argv)
     fflush(stdout);
 
     int ticks = 0;
-    for (int running = 1; running;) {
+    for (int running = 1; running;)
+    {
         dino_event_t events[8];
-        int n = dino_event_wait(loop, events, 8, -1);
-        if (n < 0) {
+        int          n = dino_event_wait(loop, events, 8, -1);
+        if (n < 0)
+        {
             fprintf(stderr, "wait failed\n");
             return 1;
         }
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < n; i++)
+        {
             if (events[i].events & DINO_EVENT_WAKE)
                 running = 0;
             else if ((events[i].events & DINO_EVENT_TIMER) && ++ticks == 4 && !interactive)
