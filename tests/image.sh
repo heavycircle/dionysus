@@ -34,7 +34,9 @@ else
 fi
 
 # doctor exits 0 when only a runner is missing; the image must have them all.
-missing=$(docker run --rm "$image" dino doctor 2>&1 | grep '\[MISS\]')
+# Completions are the user's shell's business, and `docker run` sets no SHELL;
+# tests/docker.sh checks the image's bash completion.
+missing=$(docker run --rm "$image" dino doctor 2>&1 | grep '\[MISS\]' | grep -v '\[MISS\] completions ')
 [[ $arch == arm64 ]] && missing=$(grep -Ev '\[MISS\] (wine|win32|win64) ' <<<"$missing")
 if ! docker run --rm "$image" dino doctor >/dev/null 2>&1 || [[ -n $missing ]]; then
     fail "dino doctor reports something missing"
