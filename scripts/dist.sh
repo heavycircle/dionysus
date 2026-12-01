@@ -40,6 +40,14 @@ platforms=(
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# The completion scripts are the same for every platform, so a dino for this
+# machine writes them once.
+zig build -Dversion-string="$version" --prefix "$work/native"
+mkdir "$work/completions"
+"$work/native/bin/dino" completions bash >"$work/completions/dino.bash"
+"$work/native/bin/dino" completions fish >"$work/completions/dino.fish"
+"$work/native/bin/dino" completions zsh >"$work/completions/_dino"
+
 for platform in "${platforms[@]}"; do
     read -r name triple <<<"$platform"
     dir=dino-$label-$name
@@ -47,6 +55,7 @@ for platform in "${platforms[@]}"; do
     zig build -Drelease -Dtarget="$triple" -Dversion-string="$version" --prefix "$work/prefix-$name"
     mkdir "$work/$dir"
     cp "$work/prefix-$name"/bin/dino* LICENSE THIRD-PARTY-LICENSES README.md "$work/$dir/"
+    cp -R "$work/completions" "$work/$dir/"
     if [[ $triple == *windows* ]]; then
         # zip has no --mtime/--sort: normalize the files and feed it a sorted list.
         chmod -R u=rwX,go=rX "$work/$dir"

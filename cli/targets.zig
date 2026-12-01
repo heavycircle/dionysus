@@ -50,7 +50,7 @@ pub const memcheck: Target = if (builtin.cpu.arch == .aarch64) .{
 pub const ResolveError = error{UnknownTarget};
 
 /// Other spellings of the short names, as other tools write them.
-const aliases = [_]struct { []const u8, []const u8 }{
+pub const aliases = [_]struct { []const u8, []const u8 }{
     .{ "aarch64", "arm64" },
     .{ "amd64", "x86_64" },
     .{ "i686", "i386" },

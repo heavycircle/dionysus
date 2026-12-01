@@ -20,6 +20,17 @@ const commands = [_]Command{
     command("cache", "Show or clean dino's cache", @import("commands/cache.zig")),
     command("cc", "Compile with zig cc and the SDK, for other build systems", @import("commands/cc.zig")),
     .{ .name = "c++", .summary = "The same with zig c++", .usage = @import("commands/cc.zig").usage, .run = @import("commands/cc.zig").mainCxx },
+    command("completions", "Install or print shell completions", @import("commands/completions.zig")),
+};
+
+/// Every command as the completion scripts see it, help and version included.
+pub const completed = blk: {
+    const Completed = @import("commands/completions.zig").Command;
+    var list: [commands.len + 2]Completed = undefined;
+    for (commands, 0..) |c, i| list[i] = .{ .name = c.name, .summary = c.summary, .usage = c.usage };
+    list[commands.len] = .{ .name = "version", .summary = "Print the dino version", .usage = version_usage };
+    list[commands.len + 1] = .{ .name = "help", .summary = "Show help for a command", .usage = help_usage };
+    break :blk list;
 };
 
 const help_usage =
@@ -150,6 +161,7 @@ test {
     _ = @import("commands/build.zig");
     _ = @import("commands/cache.zig");
     _ = @import("commands/cc.zig");
+    _ = @import("commands/completions.zig");
     _ = @import("commands/doctor.zig");
     _ = @import("commands/init.zig");
     _ = @import("commands/test.zig");

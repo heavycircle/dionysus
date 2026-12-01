@@ -58,6 +58,12 @@ FROM base
 COPY --from=build /usr/local/bin/dino /usr/local/bin/dino
 COPY scripts/docker-entrypoint.sh /usr/local/bin/dino-entrypoint
 
+# Tab completion for dino in an interactive bash. The image has no
+# bash-completion package to load it from its folder, so bash.bashrc does.
+RUN install -d /usr/share/bash-completion/completions \
+    && dino completions bash >/usr/share/bash-completion/completions/dino \
+    && echo '. /usr/share/bash-completion/completions/dino' >>/etc/bash.bashrc
+
 # ~/.cache exists in the image, so a cache mounted under it (a zig cache, say)
 # doesn't leave Docker to create it owned by root, where dino couldn't write.
 RUN useradd --create-home dino && install -d -o dino -g dino /work /home/dino/.cache \

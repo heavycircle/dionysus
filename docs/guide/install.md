@@ -56,6 +56,28 @@ zig build -Drelease --prefix ~/.local     # installs ~/.local/bin/dino
 
 Nightly builds of `main` are on the [nightly release](https://github.com/heavycircle/dionysus/releases/tag/nightly).
 
+## Shell completions
+
+Tab completion for bash, fish and zsh covers dino's commands, each command's options, target names, and the C and C++ files in the folder:
+
+```sh
+dino completions          # installs it for your shell (from $SHELL)
+dino completions fish     # prints the script for bash, fish or zsh
+```
+
+Installing writes one file where your shell looks for completions, and edits no configuration file:
+
+| Shell | File                                                                              | Loaded                                                                                    |
+| ----- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| fish  | `~/.config/fish/completions/dino.fish` (under `$XDG_CONFIG_HOME` if set)          | by new fish shells                                                                        |
+| bash  | `~/.local/share/bash-completion/completions/dino` (under `$XDG_DATA_HOME` if set) | by new bash shells, through the bash-completion package                                   |
+| zsh   | `~/.zfunc/_dino`                                                                  | once `~/.zfunc` is on `fpath`: `fpath=(~/.zfunc $fpath)` in `~/.zshrc`, before `compinit` |
+
+- **After upgrading dino,** run it again for new commands and options. `dino doctor` says when the installed file doesn't match the dino you have.
+- **Its own file only:** it replaces a file it wrote earlier, and refuses to overwrite one it didn't.
+- **To manage it yourself,** redirect the printed script: `dino completions bash > ~/.bash_completion.d/dino`, for example.
+- **The release archives** carry the three scripts in `completions/` (`dino.bash`, `dino.fish` and `_dino`), and the Docker image's bash completes dino out of the box.
+
 ## The Docker image
 
 The image has `dino`, Zig, CMake, Ninja, qemu-user, wine (32 and 64-bit) and valgrind, for amd64 and arm64 hosts. The arm64 image has no wine: it builds the Windows targets but can't run them (see [Docker](docker.md)). Mount your project at `/work` and put the `dino` command after the image name:
@@ -98,6 +120,9 @@ Runners for `dino run` and `dino test` (optional):
 For `dino test --memcheck` (optional):
   [ ok ] valgrind   /usr/bin/valgrind
 
+Shell completions (optional):
+  [ ok ] completions /home/you/.config/fish/completions/dino.fish
+
 All required tools found.
 ```
 
@@ -112,6 +137,7 @@ All required tools found.
   here; `dino build` still builds it. `native` means the host runs it directly: an x86_64 Linux
   machine runs `i386` binaries without qemu. For `win32`, doctor only finds `wine`; whether that wine can run 32-bit programs (a `wine32` package, or a WoW64 build) is not something it can tell.
 - **valgrind** is only needed for `dino test --memcheck`, which runs on x86_64 and aarch64 Linux hosts.
+- **completions** are optional: doctor says whether [shell completions](#shell-completions) are installed for the shell in `$SHELL`, and whether they match this dino.
 
 ## Environment variables
 

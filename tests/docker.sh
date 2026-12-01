@@ -151,4 +151,12 @@ else
     failed=1
 fi
 
+# An interactive bash completes dino.
+if docker run --rm "$image" bash -ic 'complete -p dino' 2>/dev/null | grep -q '_dino dino'; then
+    echo "ok      bash completes dino"
+else
+    echo "FAILED: bash in the image has no completion for dino"
+    failed=1
+fi
+
 exit $failed

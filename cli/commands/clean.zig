@@ -12,6 +12,10 @@ pub const usage =
     \\Remove build directories created by dino. With no targets, removes all of
     \\them. Directories under build/ that dino did not create are left alone.
     \\
+    \\Options:
+    \\    -C <dir>            Use <dir> as the project directory
+    \\    -h, --help          Show this message
+    \\
 ;
 
 pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
