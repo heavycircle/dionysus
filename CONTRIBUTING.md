@@ -576,7 +576,7 @@ include `<dino/version.h>` for `DINO_VERSION`, `DINO_VERSION_MAJOR`, `DINO_VERSI
   releases. It gets bug, security and documentation fixes, and never features or breaking changes.
 - **Never commit directly to a release branch.** Merge the fix to `main` first, then add the
   `ci:backport release-X.Y` label to the PR (before or after merging). `.github/workflows/backport.yml`
-  (adapted from neovim's) opens a `backport: <title>` PR that cherry-picks the commits with
+  (adapted from neovim's) opens a PR with the same title that cherry-picks the commits with
   `git cherry-pick -x` onto `release-X.Y`. Review and merge it like any PR. If the cherry-pick
   conflicts, the workflow comments on the original PR; then backport by hand with
   `git cherry-pick -x` in a PR of your own. Use `needs:backport` on issues whose fix should be
