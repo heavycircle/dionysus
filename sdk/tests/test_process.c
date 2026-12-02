@@ -737,6 +737,115 @@ UTEST(process, kill_tree_needs_a_group)
     EXPECT_EQ(0, dino_process_wait(p, NULL));
 }
 
+#define STDIO_FILE "test_process_stdio.txt"
+
+// Spawns argv with stdout (and stderr after it) going to STDIO_FILE in mode,
+// and waits for it.
+static int run_to_file(const char *const argv[], dino_stdio_t mode)
+{
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.stdin_mode                = DINO_STDIO_NULL;
+    opts.stdout_mode               = mode;
+    opts.stdout_path               = STDIO_FILE;
+    opts.stderr_mode               = DINO_STDIO_STDOUT;
+    dino_process_t p;
+    if (dino_process_spawn(&p, argv, &opts, NULL) != 0)
+        return -1;
+    dino_process_status_t status = { -1, 0 };
+    return dino_process_wait(p, &status) == 0 ? status.code : -1;
+}
+
+static void read_file(const char *path, char *buf, int size)
+{
+    FILE *f = fopen(path, "rb");
+    int   n = f ? (int)fread(buf, 1, (size_t)size - 1, f) : 0;
+    if (f)
+        fclose(f);
+    buf[n] = '\0';
+    strip_cr(buf);
+}
+
+UTEST(process, stdout_into_a_file_replaces_it)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-argv", "hi", NULL };
+    const char       *want   = "[hi]\n";
+#else
+    const char *const argv[] = SHELL("echo hi; echo err >&2");
+    const char       *want   = "hi\nerr\n";
+#endif
+    FILE *f = fopen(STDIO_FILE, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("older and longer content\n", f);
+    fclose(f);
+    EXPECT_EQ(0, run_to_file(argv, DINO_STDIO_FILE));
+    char buf[128];
+    read_file(STDIO_FILE, buf, sizeof(buf));
+    EXPECT_STREQ(want, buf);
+    remove(STDIO_FILE);
+}
+
+UTEST(process, stdout_appended_to_a_file)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-argv", "hi", NULL };
+    const char       *want   = "[hi]\n[hi]\n";
+#else
+    const char *const argv[] = SHELL("echo hi");
+    const char       *want   = "hi\nhi\n";
+#endif
+    remove(STDIO_FILE);
+    EXPECT_EQ(0, run_to_file(argv, DINO_STDIO_FILE_APPEND));
+    EXPECT_EQ(0, run_to_file(argv, DINO_STDIO_FILE_APPEND));
+    char buf[128];
+    read_file(STDIO_FILE, buf, sizeof(buf));
+    EXPECT_STREQ(want, buf);
+    remove(STDIO_FILE);
+}
+
+UTEST(process, stdin_from_a_file)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-cat", NULL };
+#else
+    const char *const argv[] = SHELL("cat");
+#endif
+    FILE *f = fopen(STDIO_FILE, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("from the file\n", f);
+    fclose(f);
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.stdin_mode                = DINO_STDIO_FILE;
+    opts.stdin_path                = STDIO_FILE;
+    opts.stderr_mode               = DINO_STDIO_NULL;
+    char out[128];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("from the file\n", out);
+    remove(STDIO_FILE);
+}
+
+UTEST(process, stdio_file_errors)
+{
+    const char *const         argv[] = SHELL("exit 0");
+    dino_process_spawn_opts_t opts   = { 0 };
+    dino_process_t            p;
+    // A stdin file that isn't there fails the spawn as the open would.
+    remove(STDIO_FILE);
+    opts.stdin_mode = DINO_STDIO_FILE;
+    opts.stdin_path = STDIO_FILE;
+    EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
+    EXPECT_EQ(DINO_ENOENT, dino_error());
+    EXPECT_TRUE(p == DINO_INVALID_PROCESS);
+    // Appending to stdin, and a file mode without a path, are refused.
+    opts.stdin_mode = DINO_STDIO_FILE_APPEND;
+    EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
+    EXPECT_EQ(DINO_EINVAL, dino_error());
+    opts.stdin_mode  = DINO_STDIO_INHERIT;
+    opts.stdout_mode = DINO_STDIO_FILE;
+    EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
+    EXPECT_EQ(DINO_EINVAL, dino_error());
+}
+
 UTEST(process, signal_is_reported_as_128_plus_its_number)
 {
     const char *const argv[] = SHELL("kill -TERM $$");

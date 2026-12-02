@@ -250,14 +250,39 @@ static HANDLE open_null(void)
     return h == INVALID_HANDLE_VALUE ? NULL : h;
 }
 
+// FILE_APPEND_DATA without FILE_WRITE_DATA: Windows puts every write at the
+// end, as O_APPEND does.
+static HANDLE open_file(const char *path, int i, dino_stdio_t mode)
+{
+    wchar_t *wpath = widen(path, -1);
+    if (!wpath)
+    {
+        SetLastError(ERROR_INVALID_NAME);
+        return NULL;
+    }
+    DWORD               access = i == 0                ? GENERIC_READ
+                      : mode == DINO_STDIO_FILE_APPEND ? FILE_APPEND_DATA | SYNCHRONIZE
+                                                       : GENERIC_WRITE;
+    DWORD               create = i == 0                ? OPEN_EXISTING
+                      : mode == DINO_STDIO_FILE_APPEND ? OPEN_ALWAYS
+                                                       : CREATE_ALWAYS;
+    SECURITY_ATTRIBUTES sa     = { sizeof(sa), NULL, TRUE };
+    HANDLE h = CreateFileW(wpath, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        &sa, create, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(wpath);
+    return h == INVALID_HANDLE_VALUE ? NULL : h;
+}
+
 static const DWORD std_ids[3] = { STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE };
 
 // The child's handle for stream i: always a new inheritable handle. given is
 // the caller's pipe end for DINO_STDIO_PIPE_END (a blocking one: see
 // dino_pipe_create_ex), stdout the child's stdout for DINO_STDIO_STDOUT.
-static HANDLE child_handle(
-    int i, dino_stdio_t mode, dino_process_pipes_t *pipes, dino_pipe_t given, HANDLE stdout_handle)
+static HANDLE child_handle(int i, dino_stdio_t mode, dino_process_pipes_t *pipes, dino_pipe_t given,
+    HANDLE stdout_handle, const char *path)
 {
+    if (mode == DINO_STDIO_FILE || mode == DINO_STDIO_FILE_APPEND)
+        return open_file(path, i, mode);
     if (mode == DINO_STDIO_PIPE_END)
         return inheritable((HANDLE)dino__pipe_to_os(given));
     if (mode == DINO_STDIO_STDOUT)
@@ -437,7 +462,7 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     }
     for (int i = 0; i < 3; i++)
     {
-        std[i] = child_handle(i, modes[i], pipes, given[i], std[1]);
+        std[i] = child_handle(i, modes[i], pipes, given[i], std[1], dino__process_path(opts, i));
         if (!std[i])
         {
             reason = dino__error_from_os();

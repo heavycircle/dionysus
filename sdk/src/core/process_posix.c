@@ -162,6 +162,15 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
             }
             rc = posix_spawn_file_actions_adddup2(&actions, source, fd);
         }
+        else if (modes[fd] == DINO_STDIO_FILE || modes[fd] == DINO_STDIO_FILE_APPEND)
+        {
+            // Opened in the child; posix_spawn reports a failure as the open's.
+            int flags = fd == 0                       ? O_RDONLY
+                : modes[fd] == DINO_STDIO_FILE_APPEND ? O_WRONLY | O_CREAT | O_APPEND
+                                                      : O_WRONLY | O_CREAT | O_TRUNC;
+            rc        = posix_spawn_file_actions_addopen(
+                &actions, fd, dino__process_path(opts, fd), flags, 0666);
+        }
         else if (modes[fd] == DINO_STDIO_STDOUT)
         {
             // After stdout's own redirection, so it follows wherever that went.

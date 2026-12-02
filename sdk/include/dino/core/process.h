@@ -53,6 +53,13 @@ typedef enum
     DINO_STDIO_PIPE_END,
     /** stderr only: wherever stdout goes, as 2>&1 does. Since 1.0. */
     DINO_STDIO_STDOUT,
+    /** The file at the options' stdin_path, stdout_path or stderr_path (UTF-8):
+     *  read for stdin; created, or emptied if it exists, for stdout and stderr.
+     *  Since 1.2. */
+    DINO_STDIO_FILE,
+    /** stdout and stderr only: the file at the path, created if it doesn't
+     *  exist, with every write added at its end, as >> does. Since 1.2. */
+    DINO_STDIO_FILE_APPEND,
 } dino_stdio_t;
 
 /** Options for dino_process_spawn; zero-initialize and set what you need. */
@@ -79,6 +86,9 @@ typedef struct
      * give it DINO_STDIO_NULL or a pipe for stdin. Since 1.2.
      */
     int new_group;
+    /** The files for streams set to DINO_STDIO_FILE or DINO_STDIO_FILE_APPEND.
+     *  Since 1.2. */
+    const char *stdin_path, *stdout_path, *stderr_path;
 } dino_process_spawn_opts_t;
 
 /**
@@ -144,7 +154,9 @@ typedef struct
  *         cwd isn't there, DINO_EACCES when it can't be executed, DINO_EINVAL
  *         for bad arguments, a stdio mode outside dino_stdio_t, DINO_STDIO_STDOUT
  *         for stdin or stdout, or a DINO_STDIO_PIPE_END end that isn't marked
- *         for a child or goes the wrong way.
+ *         for a child or goes the wrong way, a DINO_STDIO_FILE stream without
+ *         a path, or DINO_STDIO_FILE_APPEND for stdin. A file that can't be
+ *         opened fails as the open would: DINO_ENOENT, DINO_EACCES, ...
  */
 int dino_process_spawn(dino_process_t *process, const char *const argv[],
     const dino_process_spawn_opts_t *opts, dino_process_pipes_t *pipes);

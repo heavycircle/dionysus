@@ -117,6 +117,13 @@ dino_process_wait(child, &status);
   - `DINO_STDIO_PIPE_END`: an existing pipe end, in `stdin_pipe`, `stdout_pipe` or `stderr_pipe`, made by `dino_pipe_create_ex` with `DINO_PIPE_CHILD_READS` (for stdin) or `DINO_PIPE_CHILD_WRITES` (for stdout and stderr). The caller keeps it, and closes its copy once the spawn returns. A child's C runtime needs a blocking handle, which `dino_pipe_create`'s overlapped Windows handles aren't, so an end that isn't marked is refused on every platform.
   - `DINO_STDIO_STDOUT`, for stderr only: wherever stdout goes, as `2>&1` does, in order.
 
+  Since 1.2 also, a file, at the UTF-8 path in `stdin_path`, `stdout_path` or `stderr_path`:
+
+  - `DINO_STDIO_FILE`: read for stdin (`< file`); for stdout and stderr, created, or emptied if it exists (`> file`).
+  - `DINO_STDIO_FILE_APPEND`, for stdout and stderr: created if it doesn't exist, with every write added at its end (`>> file`), even from several processes at once.
+
+  A file that can't be opened fails the spawn as the open would (`DINO_ENOENT`, `DINO_EACCES`, ...). `stderr_mode = DINO_STDIO_STDOUT` after a file for stdout sends both to it, as `> file 2>&1` does.
+
   One child's output into another's input (`a | b`) is one pipe marked at both ends:
 
   ```c

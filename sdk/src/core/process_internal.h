@@ -40,10 +40,20 @@ static inline int dino__process_valid_env(const char *const *env)
     return 1;
 }
 
+// The path for stream i, for DINO_STDIO_FILE and DINO_STDIO_FILE_APPEND.
+static inline const char *dino__process_path(const dino_process_spawn_opts_t *opts, int i)
+{
+    return !opts ? NULL
+        : i == 0 ? opts->stdin_path
+        : i == 1 ? opts->stdout_path
+                 : opts->stderr_path;
+}
+
 // 0 if any mode is outside the enum, which each platform would otherwise
 // treat its own way; DINO_STDIO_STDOUT anywhere but stderr; or a
 // DINO_STDIO_PIPE_END end that isn't marked for a child (on Windows the child
-// couldn't use it) or goes the wrong way. ends[i] is the end for stream i.
+// couldn't use it) or goes the wrong way; a file mode without a path, or
+// appending to stdin. ends[i] is the end for stream i.
 static inline int dino__process_modes(
     const dino_process_spawn_opts_t *opts, dino_stdio_t modes[3], dino_pipe_t ends[3])
 {
@@ -69,6 +79,17 @@ static inline int dino__process_modes(
             if (i != 2)
                 return 0;
             break;
+        case DINO_STDIO_FILE_APPEND:
+            if (i == 0)
+                return 0;
+            // fall through
+        case DINO_STDIO_FILE:
+        {
+            const char *path = dino__process_path(opts, i);
+            if (!path || !*path)
+                return 0;
+            break;
+        }
         default:
             return 0;
         }
