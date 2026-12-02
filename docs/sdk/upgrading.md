@@ -3,6 +3,18 @@
 What changed in the SDK between versions, and how to update code that uses it. The compiler finds
 almost everything here: a removed or renamed name fails to build, and the error points at the line.
 
+## To 1.2
+
+1.2 keeps everything 1.0 and 1.1 had.
+
+### New
+
+| Area  | Added                                                                                       |
+| ----- | ------------------------------------------------------------------------------------------- |
+| Files | `fsync` on Windows, where MinGW lacks it, with Linux's errors ([fs](fs.md#writing-to-disk)) |
+
+A project that defines `fsync` itself on Windows as a macro (`#define fsync _commit`) keeps working. One that defines it as a function with a different signature gets a conflicting-types error: remove it, or set `DINO_NO_LIBC_SHIMS` before `project()`.
+
 ## To 1.0
 
 1.0 adds what the 1.0 audit found missing and keeps everything 0.9 had. A few changes can need a code update; the rest is new.

@@ -1,4 +1,7 @@
 #ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+
 #include <windows.h>
 #endif
 
@@ -91,6 +94,62 @@ UTEST(libc, getentropy_fills_up_to_256_bytes)
     errno = 0;
     EXPECT_EQ(-1, getentropy(big, sizeof(big)));
     EXPECT_EQ(EIO, errno);
+}
+
+// The SDK defines fsync on Windows (sdk/src/libc), where MinGW lacks it.
+#define SYNC_FILE "test_libc_sync.txt"
+
+UTEST(libc, fsync_flushes_a_file_open_for_writing)
+{
+    FILE *f = fopen(SYNC_FILE, "wb");
+    ASSERT_TRUE(f != NULL);
+    EXPECT_EQ(5u, fwrite("hello", 1, 5, f));
+    EXPECT_EQ(0, fflush(f));
+    EXPECT_EQ(0, fsync(fileno(f)));
+    EXPECT_EQ(0, fclose(f));
+
+    char buf[8] = { 0 };
+    f           = fopen(SYNC_FILE, "rb");
+    ASSERT_TRUE(f != NULL);
+    EXPECT_EQ(5u, fread(buf, 1, sizeof(buf), f));
+    EXPECT_STREQ("hello", buf);
+    // Linux flushes through any descriptor; Windows only through one that can write.
+    errno = 0;
+#ifdef _WIN32
+    EXPECT_EQ(-1, fsync(fileno(f)));
+    EXPECT_EQ(EBADF, errno);
+#else
+    EXPECT_EQ(0, fsync(fileno(f)));
+#endif
+    fclose(f);
+    remove(SYNC_FILE);
+}
+
+UTEST(libc, fsync_fails_on_a_bad_descriptor)
+{
+    errno = 0;
+    EXPECT_EQ(-1, fsync(-1));
+    EXPECT_EQ(EBADF, errno);
+}
+
+// Windows' FlushFileBuffers would block here until the reader drained the pipe.
+UTEST(libc, fsync_fails_at_once_on_a_pipe)
+{
+    int fds[2];
+#ifdef _WIN32
+    ASSERT_EQ(0, _pipe(fds, 64, _O_BINARY));
+#else
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations" // a descriptor pair, not a portable pipe
+    ASSERT_EQ(0, pipe(fds));
+#pragma GCC diagnostic pop
+#endif
+    EXPECT_EQ(1, (int)write(fds[1], "x", 1));
+    errno = 0;
+    EXPECT_EQ(-1, fsync(fds[1]));
+    EXPECT_EQ(EINVAL, errno);
+    close(fds[0]);
+    close(fds[1]);
 }
 
 UTEST_MAIN()
