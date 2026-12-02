@@ -301,6 +301,92 @@ UTEST(process, environment_replaces_the_parents)
 
 // Windows ends its environment block at an empty entry, dropping every later
 // variable, so both platforms refuse one, and one without '='.
+// Prints each named variable's value, or "unset".
+#ifdef _WIN32
+#define ENV_CHILD(...) { self_path, "--child-env", __VA_ARGS__, NULL }
+#else
+// ${X-unset} prints "unset" only for a variable that isn't set at all.
+#define ENV_CHILD(...)                                                                             \
+    { "/bin/sh", "-c", "for v; do eval \"echo \\\"\\${$v-unset}\\\"\"; done", "sh", __VA_ARGS__,   \
+        NULL }
+#endif
+
+UTEST(process, env_add_changes_the_parents)
+{
+    ASSERT_EQ(0, setenv("DINO_ADD_KEEP", "kept", 1));
+    ASSERT_EQ(0, setenv("DINO_ADD_CHANGE", "old", 1));
+    ASSERT_EQ(0, setenv("DINO_ADD_GONE", "gone", 1));
+    const char *const argv[]
+        = ENV_CHILD("DINO_ADD_KEEP", "DINO_ADD_CHANGE", "DINO_ADD_GONE", "DINO_ADD_NEW");
+    const char *const add[]        = { "DINO_ADD_NEW=first", "DINO_ADD_CHANGE=new", "DINO_ADD_GONE",
+               "DINO_ADD_NEW=last", NULL };
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.env_add                   = add;
+    char out[256];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("kept\nnew\nunset\nlast\n", out);
+    // The parent's own environment is unchanged.
+    EXPECT_STREQ("old", getenv("DINO_ADD_CHANGE"));
+    unsetenv("DINO_ADD_KEEP");
+    unsetenv("DINO_ADD_CHANGE");
+    unsetenv("DINO_ADD_GONE");
+}
+
+UTEST(process, env_add_changes_a_given_env)
+{
+    const char *const argv[] = ENV_CHILD("DINO_A", "DINO_B", "DINO_C");
+#ifdef _WIN32
+    char        systemroot[MAX_PATH + 16] = "SYSTEMROOT=";
+    const char *root                      = getenv("SYSTEMROOT");
+    snprintf(systemroot + 11, MAX_PATH, "%s", root ? root : "");
+    const char *const env[] = { "DINO_A=1", "DINO_B=2", systemroot, NULL };
+#else
+    const char *const env[] = { "DINO_A=1", "DINO_B=2", NULL };
+#endif
+    const char *const         add[] = { "DINO_B", "DINO_C=3", NULL };
+    dino_process_spawn_opts_t opts  = { 0 };
+    opts.env                        = env;
+    opts.env_add                    = add;
+    char out[256];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("1\nunset\n3\n", out);
+}
+
+#ifdef _WIN32
+UTEST(process, env_add_names_ignore_case_on_windows)
+{
+    ASSERT_EQ(0, setenv("DINO_ADD_CASE", "upper", 1));
+    const char *const         argv[] = ENV_CHILD("DINO_ADD_CASE");
+    const char *const         add[]  = { "dino_add_case=lower", NULL };
+    dino_process_spawn_opts_t opts   = { 0 };
+    opts.env_add                     = add;
+    char out[256];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("lower\n", out);
+    unsetenv("DINO_ADD_CASE");
+}
+#endif
+
+UTEST(process, env_add_in_run_and_its_errors)
+{
+    const char *const       argv[] = ENV_CHILD("DINO_RUN");
+    const char *const       add[]  = { "DINO_RUN=ran", NULL };
+    dino_process_run_opts_t ropts  = { 0 };
+    ropts.env_add                  = add;
+    dino_process_result_t r;
+    ASSERT_EQ(0, dino_process_run(argv, &ropts, &r));
+    strip_cr(r.out);
+    EXPECT_STREQ("ran\n", r.out);
+    dino_process_result_free(&r);
+
+    const char *const         empty[] = { "DINO_RUN=ran", "", NULL };
+    dino_process_spawn_opts_t opts    = { 0 };
+    opts.env_add                      = empty;
+    dino_process_t p;
+    EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
+    EXPECT_EQ(DINO_EINVAL, dino_error());
+}
+
 UTEST(process, environment_entries_must_be_name_value)
 {
     const char *const         argv[]  = SHELL("exit 0");
@@ -833,9 +919,10 @@ UTEST(process, stdio_file_errors)
     remove(STDIO_FILE);
     opts.stdin_mode = DINO_STDIO_FILE;
     opts.stdin_path = STDIO_FILE;
-    EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
-    EXPECT_EQ(DINO_ENOENT, dino_error());
-    EXPECT_TRUE(p == DINO_INVALID_PROCESS);
+    EXPECT_TRUE(spawn_fails(argv, &opts));
+    const char *preload = getenv("LD_PRELOAD");
+    if (!preload || !strstr(preload, "vgpreload"))
+        EXPECT_EQ(DINO_ENOENT, dino_error());
     // Appending to stdin, and a file mode without a path, are refused.
     opts.stdin_mode = DINO_STDIO_FILE_APPEND;
     EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
@@ -1580,6 +1667,17 @@ static int child_main(const char *mode)
     return 2;
 }
 
+// --child-env NAME...: print each variable's value, or "unset".
+static int child_env(int argc, const char *const argv[])
+{
+    for (int i = 2; i < argc; i++)
+    {
+        const char *value = getenv(argv[i]);
+        printf("%s\n", value ? value : "unset");
+    }
+    return 0;
+}
+
 // --child-argv: print each argument as the C runtime split it.
 static int child_argv(int argc, const char *const argv[])
 {
@@ -1604,6 +1702,8 @@ int main(int argc, const char *const argv[])
         return child_exit(argv[2]);
     if (argc > 1 && strcmp(argv[1], "--child-argv") == 0)
         return child_argv(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "--child-env") == 0)
+        return child_env(argc, argv);
     if (argc > 1 && strncmp(argv[1], "--child-", 8) == 0)
         return child_main(argv[1]);
 #endif

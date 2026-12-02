@@ -55,7 +55,7 @@ everything it writes to stdout and stderr, and waits for it to exit.
 
 - **No deadlocks:** it reads both outputs and writes the input at the same time, so a child that
   fills one pipe while the parent is busy with another can't deadlock.
-- **Options:** `dino_process_run_opts_t` has `cwd`, `env`, `input`/`input_len` (`NULL`: stdin is empty),
+- **Options:** `dino_process_run_opts_t` has `cwd`, `env`, `env_add` (since 1.2), `input`/`input_len` (`NULL`: stdin is empty),
   `timeout_ms` (`0`: no limit; otherwise it gives up after that long, killing the child if it's
   still running) and `max_output` (`0`: no limit; otherwise at most that many bytes of stdout, and as many of stderr, are kept and the rest is read and dropped, so the child isn't blocked). Without `max_output`, a child that writes without end (`yes`, a tool that logs gigabytes) grows the parent until memory runs out.
 - **Results:** `dino_process_result_t` has `out`/`out_len`, `err`/`err_len` (both NUL-terminated),
@@ -163,6 +163,13 @@ dino_process_wait(child, &status);
   you don't need to `DINO_STDIO_NULL`.
 - **`opts.env`:** a complete environment for the child as `"NAME=value"` strings ending with `NULL`;
   `NULL` copies the parent's. An entry that is empty or has no `=` fails the spawn with `DINO_EINVAL` (Windows would otherwise end the environment there and drop every later variable). Many Windows programs need `SYSTEMROOT` in it.
+- **`opts.env_add`** (since 1.2): changes to that environment, the parent's or `env`, without copying it yourself. `"NAME=value"` sets a variable and a bare `"NAME"` removes it; a later entry for the same name wins, and names match case-insensitively on Windows, as Windows matches them. The parent's own environment is left alone.
+
+  ```c
+  const char *const add[] = { "LANG=C", "DEBUG", NULL }; // set LANG, remove DEBUG
+  opts.env_add = add;
+  ```
+
 - **Waiting in an event loop:** to wait for a process along with sockets and timers, use
   [`dino_event_add_process`](event.md#pipes-and-processes).
 

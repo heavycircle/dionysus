@@ -232,6 +232,35 @@ static wchar_t *environment_block(const char *const env[])
     return w;
 }
 
+// The parent's environment, which a child gets when env is NULL, as UTF-8
+// "NAME=value" strings: one allocation, the NULL-terminated pointers first.
+static char **parent_environment(void)
+{
+    wchar_t *block = GetEnvironmentStringsW();
+    if (!block)
+        return NULL;
+    size_t count = 1, bytes = 0;
+    for (wchar_t *w = block; *w; w += wcslen(w) + 1)
+    {
+        count++;
+        bytes += (size_t)WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    }
+    char **list = (char **)malloc(count * sizeof(char *) + bytes);
+    if (list)
+    {
+        char  *at = (char *)(list + count);
+        size_t i  = 0;
+        for (wchar_t *w = block; *w; w += wcslen(w) + 1)
+        {
+            list[i++] = at;
+            at += WideCharToMultiByte(CP_UTF8, 0, w, -1, at, (int)bytes, NULL, NULL);
+        }
+        list[i] = NULL;
+    }
+    FreeEnvironmentStringsW(block);
+    return list;
+}
+
 // An inheritable duplicate, so the original stays private to the parent.
 static HANDLE inheritable(HANDLE h)
 {
@@ -426,8 +455,26 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     dino_stdio_t modes[3];
     dino_pipe_t  given[3];
     if ((!shell && (!argv || !argv[0])) || !dino__process_modes(opts, modes, given)
-        || !dino__process_valid_env(opts ? opts->env : NULL))
+        || !dino__process_valid_env(opts ? opts->env : NULL)
+        || !dino__process_valid_env_add(opts ? opts->env_add : NULL))
         return dino__fail(DINO_EINVAL);
+    char             **parent    = NULL;
+    const char       **merged    = NULL;
+    const char *const *child_env = opts ? opts->env : NULL;
+    if (opts && opts->env_add)
+    {
+        parent = opts->env ? NULL : parent_environment();
+        merged = opts->env || parent
+            ? dino__process_merge_env(
+                  opts->env ? opts->env : (const char *const *)parent, opts->env_add, 1)
+            : NULL;
+        if (!merged)
+        {
+            free((void *)parent);
+            return dino__fail(DINO_ENOMEM);
+        }
+        child_env = merged;
+    }
 
     HANDLE                       std[3]  = { NULL, NULL, NULL };
     wchar_t                     *app     = NULL;
@@ -435,7 +482,7 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
                                 : is_batch(argv[0]) ? batch_command_line(argv, &app)
                                                     : command_line(argv);
     wchar_t                     *cwd     = opts && opts->cwd ? widen(opts->cwd, -1) : NULL;
-    wchar_t                     *env     = opts && opts->env ? environment_block(opts->env) : NULL;
+    wchar_t                     *env     = child_env ? environment_block(child_env) : NULL;
     LPPROC_THREAD_ATTRIBUTE_LIST attrs   = NULL;
     HANDLE                       job     = NULL;
     int                          started = 0;
@@ -445,7 +492,7 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
 
     // A string that isn't UTF-8, or a batch-file argument that quoting can't
     // protect; running out of memory is the unlikely third.
-    if (!cmd || (opts && opts->cwd && !cwd) || (opts && opts->env && !env))
+    if (!cmd || (opts && opts->cwd && !cwd) || (child_env && !env))
     {
         reason = DINO_EINVAL;
         goto done;
@@ -552,6 +599,8 @@ done:
     free(cmd);
     free(cwd);
     free(env);
+    free((void *)merged);
+    free((void *)parent);
     if (!started)
         dino__process_close_parent_ends(pipes);
     return started ? 0 : dino__fail(reason);

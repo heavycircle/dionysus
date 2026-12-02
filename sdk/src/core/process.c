@@ -10,6 +10,66 @@
 #include "process_internal.h"
 #include "thread_internal.h"
 
+/* ---- Environment changes ---- */
+
+// The name's length: up to the first '=' after the first character, since a
+// Windows name may start with '=' ("=C:=C:\\dir").
+static size_t name_len(const char *entry)
+{
+    const char *eq = strchr(entry + 1, '=');
+    return eq ? (size_t)(eq - entry) : strlen(entry);
+}
+
+// shortcut: ASCII case folding only, as Windows matches names; a non-ASCII
+// name differing only in case is a rare enough miss.
+static int same_name(const char *a, const char *b, int fold_case)
+{
+    size_t n = name_len(a);
+    if (n != name_len(b))
+        return 0;
+    for (size_t i = 0; i < n; i++)
+    {
+        unsigned char x = (unsigned char)a[i], y = (unsigned char)b[i];
+        if (fold_case && x >= 'A' && x <= 'Z')
+            x = (unsigned char)(x - 'A' + 'a');
+        if (fold_case && y >= 'A' && y <= 'Z')
+            y = (unsigned char)(y - 'A' + 'a');
+        if (x != y)
+            return 0;
+    }
+    return 1;
+}
+
+static int named_in(const char *entry, const char *const *list, int fold_case)
+{
+    for (int i = 0; list[i]; i++)
+        if (same_name(entry, list[i], fold_case))
+            return 1;
+    return 0;
+}
+
+const char **dino__process_merge_env(const char *const *base, const char *const *add, int fold_case)
+{
+    size_t n = 1;
+    for (int i = 0; base[i]; i++)
+        n++;
+    for (int i = 0; add[i]; i++)
+        n++;
+    const char **out = (const char **)malloc(n * sizeof(*out));
+    if (!out)
+        return NULL;
+    size_t len = 0;
+    // The parent's order, with each changed name dropped here and set below.
+    for (int i = 0; base[i]; i++)
+        if (!named_in(base[i], add, fold_case))
+            out[len++] = base[i];
+    for (int i = 0; add[i]; i++)
+        if (strchr(add[i] + 1, '=') && !named_in(add[i], add + i + 1, fold_case))
+            out[len++] = add[i];
+    out[len] = NULL;
+    return out;
+}
+
 /* ---- Run to completion ---- */
 
 // One thread per output pipe and one for the input: the event loop can't wait
@@ -158,6 +218,7 @@ static int run(const char *const argv[], const char *command, const dino_process
     dino_process_spawn_opts_t spawn = { 0 };
     spawn.cwd                       = opts ? opts->cwd : NULL;
     spawn.env                       = opts ? opts->env : NULL;
+    spawn.env_add                   = opts ? opts->env_add : NULL;
     spawn.stdin_mode                = opts && opts->input ? DINO_STDIO_PIPE : DINO_STDIO_NULL;
     spawn.stdout_mode               = DINO_STDIO_PIPE;
     spawn.stderr_mode               = DINO_STDIO_PIPE;

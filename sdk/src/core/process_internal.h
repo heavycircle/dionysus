@@ -97,6 +97,22 @@ static inline int dino__process_modes(
     return 1;
 }
 
+// 0 if an env_add entry is empty.
+static inline int dino__process_valid_env_add(const char *const *add)
+{
+    for (int i = 0; add && add[i]; i++)
+        if (!add[i][0])
+            return 0;
+    return 1;
+}
+
+// base (NULL-terminated "NAME=value" strings) with add applied, as
+// dino_process_spawn_opts_t.env_add says; names compare case-insensitively
+// when fold_case is set. Pointers into base and add, in a NULL-terminated
+// array to free(); NULL when out of memory. process.c.
+const char **dino__process_merge_env(
+    const char *const *base, const char *const *add, int fold_case);
+
 static inline int dino__process_any_pipe(const dino_process_spawn_opts_t *opts)
 {
     return opts

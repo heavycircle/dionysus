@@ -89,6 +89,14 @@ typedef struct
     /** The files for streams set to DINO_STDIO_FILE or DINO_STDIO_FILE_APPEND.
      *  Since 1.2. */
     const char *stdin_path, *stdout_path, *stderr_path;
+    /**
+     * Changes to the environment the child gets (env, or a copy of the
+     * parent's when env is NULL), ending with NULL: "NAME=value" sets a
+     * variable, a bare "NAME" removes it, and a later entry for a name wins.
+     * Names match case-insensitively on Windows, as Windows matches them. An
+     * empty entry fails the spawn with DINO_EINVAL. Since 1.2.
+     */
+    const char *const *env_add;
 } dino_process_spawn_opts_t;
 
 /**
@@ -199,7 +207,8 @@ int dino_process_wait(dino_process_t process, dino_process_status_t *status);
  *
  * Only this one process ends. What it started keeps running: the programs a
  * shell script runs, and for a Windows .bat or .cmd file, where the process
- * is the cmd.exe that runs it, everything the script started.
+ * is the cmd.exe that runs it, everything the script started. To end those
+ * too, spawn with new_group and use dino_process_kill_tree.
  *
  * Not from another thread while one is in dino_process_wait on the same
  * handle: the wait may end it first, and the kill then reaches whatever
@@ -305,6 +314,8 @@ typedef struct
      *  truncated is set in the result. Without a limit a child that writes
      *  without end (`yes`) grows the parent until memory runs out. */
     size_t max_output;
+    /** As in dino_process_spawn_opts_t. Since 1.2. */
+    const char *const *env_add;
 } dino_process_run_opts_t;
 
 /** What dino_process_run collected; release with dino_process_result_free. */

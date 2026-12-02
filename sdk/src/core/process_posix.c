@@ -105,8 +105,17 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     dino_stdio_t modes[3];
     dino_pipe_t  given[3];
     if (!argv || !argv[0] || !dino__process_modes(opts, modes, given)
-        || !dino__process_valid_env(opts ? opts->env : NULL))
+        || !dino__process_valid_env(opts ? opts->env : NULL)
+        || !dino__process_valid_env_add(opts ? opts->env_add : NULL))
         return dino__fail(DINO_EINVAL);
+    const char **merged = NULL;
+    if (opts && opts->env_add)
+    {
+        const char *const *base = opts->env ? opts->env : (const char *const *)environ;
+        merged                  = dino__process_merge_env(base, opts->env_add, 0);
+        if (!merged)
+            return dino__fail(DINO_ENOMEM);
+    }
 
     dino_pipe_t child[3] = { DINO_INVALID_PIPE, DINO_INVALID_PIPE, DINO_INVALID_PIPE };
     // A caller's pipe end on fd 0-2 (its own stdio was closed) would be
@@ -215,7 +224,9 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     // posix_spawnp takes char *const[] for history's sake (as execv does) and
     // never writes through it.
     char *const *args = (char *const *)(uintptr_t)argv;
-    char *const *env  = opts && opts->env ? (char *const *)(uintptr_t)opts->env : environ;
+    char *const *env  = merged ? (char *const *)(uintptr_t)merged
+         : opts && opts->env   ? (char *const *)(uintptr_t)opts->env
+                               : environ;
     rc                = posix_spawnp(&pid, argv[0], &actions, &attr, args, env);
     if (rc == 0)
     {
@@ -228,6 +239,7 @@ failed:
         reason = dino__error_from_code(rc);
 
 done:
+    free((void *)merged);
     if (have_attr)
         posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
