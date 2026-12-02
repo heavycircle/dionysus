@@ -92,14 +92,16 @@ dino_process_status_t status;
 dino_process_wait(child, &status);
 ```
 
-| Function                                            | Does                                                                                                                            | Returns                             |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `dino_process_spawn(&p, argv, opts, &pipes)`        | Start `argv[0]` with arguments. `opts` may be `NULL`, and `pipes` too when no stream is `DINO_STDIO_PIPE`.                      | `0`, `-1` if it couldn't be started |
-| `dino_process_wait(p, &status)`                     | Wait for it to end, store how it ended, release it.                                                                             | `0`, `-1`                           |
-| `dino_process_wait_timeout(p, timeout_ms, &status)` | The same, giving up after `timeout_ms`. On `DINO_TIMEOUT` it keeps running and the handle stays valid.                          | `0`, `DINO_TIMEOUT`, `-1`           |
-| `dino_process_kill(p)`                              | End it now (`SIGKILL` / `TerminateProcess`); `0` if it already exited. Still wait for it afterwards.                            | `0`, `-1`                           |
-| `dino_process_id(p)`                                | Its OS process ID, for logs.                                                                                                    | the ID                              |
-| `dino_process_detach(p)`                            | Let it run on without waiting for it; the SDK reaps it when it ends (its exit code is lost). The handle is released. Since 1.0. | `0`, `-1`                           |
+| Function                                            | Does                                                                                                                                           | Returns                             |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `dino_process_spawn(&p, argv, opts, &pipes)`        | Start `argv[0]` with arguments. `opts` may be `NULL`, and `pipes` too when no stream is `DINO_STDIO_PIPE`.                                     | `0`, `-1` if it couldn't be started |
+| `dino_process_wait(p, &status)`                     | Wait for it to end, store how it ended, release it.                                                                                            | `0`, `-1`                           |
+| `dino_process_wait_timeout(p, timeout_ms, &status)` | The same, giving up after `timeout_ms`. On `DINO_TIMEOUT` it keeps running and the handle stays valid.                                         | `0`, `DINO_TIMEOUT`, `-1`           |
+| `dino_process_kill(p)`                              | End it now (`SIGKILL` / `TerminateProcess`); `0` if it already exited. Still wait for it afterwards.                                           | `0`, `-1`                           |
+| `dino_process_terminate(p)`                         | Ask it to stop, so it can clean up (`SIGTERM` / `CTRL_BREAK_EVENT`); see [stopping a child](#stopping-a-child-and-what-it-started). Since 1.2. | `0`, `-1`                           |
+| `dino_process_kill_tree(p)`                         | End a child spawned with `new_group` and everything it started. Since 1.2.                                                                     | `0`, `-1`                           |
+| `dino_process_id(p)`                                | Its OS process ID, for logs.                                                                                                                   | the ID                              |
+| `dino_process_detach(p)`                            | Let it run on without waiting for it; the SDK reaps it when it ends (its exit code is lost). The handle is released. Since 1.0.                | `0`, `-1`                           |
 
 - **`argv[0]`:** a path, or a bare name looked up on `PATH`. Windows also adds `.exe` and looks in a
   few system directories first. A relative path such as `./tool` or `bin/tool` is found from `cwd`
@@ -146,7 +148,7 @@ dino_process_wait(child, &status);
 
 - **Signals the parent ignores stay ignored** in the child on Linux, as POSIX says (that is how `nohup` works), except `SIGPIPE`, which the child gets at its default; no signal is blocked in it. A parent that ignores `SIGINT` starts children that ignore it too.
 - **Leave `SIGCHLD` alone, and let nothing else wait for the child** (Linux). If the program ignores `SIGCHLD` (`SIG_IGN` or `SA_NOCLDWAIT`), or other code in it calls `wait()` or `waitpid(-1, ...)`, the exit status goes there. Every wait then returns `-1` although the child ran, `dino_process_run` included, and the exit code is lost. The process ID may also be reused by then, so don't `dino_process_kill` that handle afterwards.
-- **Killing ends one process, not what it started.** `dino_process_kill` and the timeout of `dino_process_run` end the process you spawned. Programs it started keep running: whatever a `sh -c` command launched without `exec`, and everything a `.bat` or `.cmd` file started, because the process you hold there is the `cmd.exe` that runs the script.
+- **Killing ends one process, not what it started.** `dino_process_kill` and the timeout of `dino_process_run` end the process you spawned. Programs it started keep running: whatever a `sh -c` command launched without `exec`, and everything a `.bat` or `.cmd` file started, because the process you hold there is the `cmd.exe` that runs the script. To end them too, spawn with `new_group` and use `dino_process_kill_tree` ([stopping a child](#stopping-a-child-and-what-it-started)).
 - **A watchdog doesn't kill from another thread.** While one thread is in `dino_process_wait`, a `dino_process_kill` from another can land after the wait ended the process, and reach whatever got its ID next. Wait with `dino_process_wait_timeout` instead, and kill from that thread when the time runs out.
 - **`cmd.exe` and quotes:** `cmd.exe` parses its command line itself and doesn't understand the `\"` that the SDK's quoting produces. `{ "cmd.exe", "/d", "/c", command, NULL }` works as long as `command` contains no `"`; a command with a quoted path in it (`dir "C:\Program Files"`) arrives mangled. Use `dino_process_run_shell`, which passes the line as written.
 - **Read every pipe you asked for.** A child that fills a 64 KB stderr pipe nobody reads blocks
@@ -156,6 +158,35 @@ dino_process_wait(child, &status);
   `NULL` copies the parent's. An entry that is empty or has no `=` fails the spawn with `DINO_EINVAL` (Windows would otherwise end the environment there and drop every later variable). Many Windows programs need `SYSTEMROOT` in it.
 - **Waiting in an event loop:** to wait for a process along with sockets and timers, use
   [`dino_event_add_process`](event.md#pipes-and-processes).
+
+## Stopping a child and what it started
+
+Set `new_group` in the spawn options to give the child and everything it starts a group of their own (since 1.2). Then:
+
+- **`dino_process_terminate(p)`** asks every process in the group to stop: `SIGTERM` on Linux, `CTRL_BREAK_EVENT` on Windows. A child that wants to clean up first reacts as [the event loop docs](event.md#stopping-on-ctrl-c-sigterm-or-a-closed-console) show; one that doesn't ends at once (on Windows, as a Ctrl-C would end it: `status.signal` is `SIGINT`).
+- **`dino_process_kill_tree(p)`** ends the whole group at once, as `dino_process_kill` ends one process. Its status is the same: `signal` `9`, `code` `DINO_EXIT_KILLED`.
+
+Ask first, and kill what's left after a grace period:
+
+```c
+dino_process_spawn_opts_t opts = { 0 };
+opts.new_group  = 1;
+opts.stdin_mode = DINO_STDIO_NULL; // see below
+dino_process_spawn(&p, argv, &opts, NULL);
+/* ... */
+dino_process_terminate(p);
+if (dino_process_wait_timeout(p, 5000, &status) == DINO_TIMEOUT)
+{
+    dino_process_kill_tree(p);
+    dino_process_wait(p, &status);
+}
+```
+
+- **The group is a process group on Linux, and a process group plus a job object on Windows.** On Linux a descendant that leaves the group (`setsid`, as daemons do) survives `dino_process_kill_tree`; on Windows nothing leaves the job.
+- **The terminal's Ctrl-C no longer reaches the group,** on either platform: the parent decides when it stops.
+- **On Linux, a child in its own group that reads the terminal is stopped** (`SIGTTIN`), since the terminal belongs to the parent's group. Give it `DINO_STDIO_NULL` or a pipe for stdin.
+- **Without `new_group`,** `dino_process_terminate` sends `SIGTERM` to the child alone on Linux, and fails with `DINO_ENOTSUP` on Windows, which can only ask a whole group. `dino_process_kill_tree` fails with `DINO_EINVAL`.
+- **Windows needs a console** to send `CTRL_BREAK_EVENT`: in a program without one (a GUI program, a service), `dino_process_terminate` fails with `DINO_ENOTSUP`. Use `dino_process_kill_tree`.
 
 ## This process and the environment
 

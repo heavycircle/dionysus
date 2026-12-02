@@ -310,6 +310,79 @@ static wchar_t *shell_command_line(const char *command, wchar_t **application)
     return w;
 }
 
+// The code dino_process_kill gives TerminateProcess: the one Windows uses
+// itself for a process ended from outside, so that it can't be mistaken for
+// an exit(137) of the program's own.
+#define KILLED_BY_DINO 0x40010004 // DBG_TERMINATE_PROCESS
+
+// The job object of each child spawned with new_group, and whether it shares
+// this process's console (CTRL_BREAK_EVENT reaches only that). A table rather
+// than a field: a dino_process_t is the process HANDLE itself.
+struct group
+{
+    HANDLE process, job;
+    int    on_console;
+};
+
+static SRWLOCK       groups_lock = SRWLOCK_INIT;
+static struct group *groups;
+static size_t        groups_len, groups_cap;
+
+static int group_add(HANDLE process, HANDLE job, int on_console)
+{
+    int ok = 1;
+    AcquireSRWLockExclusive(&groups_lock);
+    if (groups_len == groups_cap)
+    {
+        size_t        cap  = groups_cap ? groups_cap * 2 : 8;
+        struct group *more = realloc(groups, cap * sizeof(*groups));
+        if (more)
+        {
+            groups     = more;
+            groups_cap = cap;
+        }
+        else
+            ok = 0;
+    }
+    if (ok)
+        groups[groups_len++] = (struct group) { process, job, on_console };
+    ReleaseSRWLockExclusive(&groups_lock);
+    return ok;
+}
+
+// The group of process, if it has one; 0 otherwise.
+static int group_find(HANDLE process, struct group *out)
+{
+    int found = 0;
+    AcquireSRWLockShared(&groups_lock);
+    for (size_t i = 0; i < groups_len && !found; i++)
+        if (groups[i].process == process)
+        {
+            *out  = groups[i];
+            found = 1;
+        }
+    ReleaseSRWLockShared(&groups_lock);
+    return found;
+}
+
+// Before the process handle is closed, so a new process given the same
+// handle value can't match. The job stays while processes are in it.
+static void group_forget(HANDLE process)
+{
+    HANDLE job = NULL;
+    AcquireSRWLockExclusive(&groups_lock);
+    for (size_t i = 0; i < groups_len; i++)
+        if (groups[i].process == process)
+        {
+            job       = groups[i].job;
+            groups[i] = groups[--groups_len];
+            break;
+        }
+    ReleaseSRWLockExclusive(&groups_lock);
+    if (job)
+        CloseHandle(job);
+}
+
 // Either argv, or a shell command line (dino__process_spawn_shell).
 static int spawn(dino_process_t *process, const char *const argv[], const char *shell,
     const dino_process_spawn_opts_t *opts, dino_process_pipes_t *pipes)
@@ -339,6 +412,7 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     wchar_t                     *cwd     = opts && opts->cwd ? widen(opts->cwd, -1) : NULL;
     wchar_t                     *env     = opts && opts->env ? environment_block(opts->env) : NULL;
     LPPROC_THREAD_ATTRIBUTE_LIST attrs   = NULL;
+    HANDLE                       job     = NULL;
     int                          started = 0;
     // What failed is recorded at the end, after the cleanup, whose own calls
     // must not replace it.
@@ -403,8 +477,30 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     // open a console window for every console child.
     if (!GetConsoleWindow())
         flags |= CREATE_NO_WINDOW;
+    // Suspended until it's in the job, so nothing it starts escapes the job.
+    if (opts && opts->new_group)
+    {
+        job = CreateJobObjectW(NULL, NULL);
+        if (!job)
+        {
+            reason = dino__error_from_os();
+            goto done;
+        }
+        flags |= CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED;
+    }
     if (CreateProcessW(app, cmd, NULL, NULL, TRUE, flags, env, cwd, &si.StartupInfo, &pi))
     {
+        int assigned = !job || AssignProcessToJobObject(job, pi.hProcess);
+        if (!assigned || (job && !group_add(pi.hProcess, job, !(flags & CREATE_NO_WINDOW))))
+        {
+            reason = assigned ? DINO_ENOMEM : dino__error_from_os();
+            TerminateProcess(pi.hProcess, KILLED_BY_DINO);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            goto done;
+        }
+        job = NULL; // the table's now
+        ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
         *process = (dino_process_t)pi.hProcess;
         started  = 1;
@@ -417,6 +513,8 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     }
 
 done:
+    if (job)
+        CloseHandle(job);
     if (attrs)
     {
         DeleteProcThreadAttributeList(attrs);
@@ -445,11 +543,6 @@ int dino__process_spawn_shell(dino_process_t *process, const char *command,
 {
     return spawn(process, NULL, command, opts, pipes);
 }
-
-// The code dino_process_kill gives TerminateProcess: the one Windows uses
-// itself for a process ended from outside, so that it can't be mistaken for
-// an exit(137) of the program's own.
-#define KILLED_BY_DINO 0x40010004 // DBG_TERMINATE_PROCESS
 
 // How a process ended, in the terms POSIX uses: a crash is the signal that
 // would have ended it there. NTSTATUS values with both severity bits set are
@@ -503,6 +596,7 @@ int dino_process_wait(dino_process_t process, dino_process_status_t *status)
     DWORD  code;
     if (WaitForSingleObject(h, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(h, &code))
         return dino__fail_os();
+    group_forget(h);
     CloseHandle(h);
     if (status)
         *status = decode_exit(code);
@@ -527,7 +621,31 @@ int dino_process_detach(dino_process_t process)
 {
     if (process == DINO_INVALID_PROCESS)
         return dino__fail(DINO_EINVAL);
+    group_forget((HANDLE)process);
     return CloseHandle((HANDLE)process) ? 0 : dino__fail_os();
+}
+
+int dino_process_terminate(dino_process_t process)
+{
+    if (process == DINO_INVALID_PROCESS)
+        return dino__fail(DINO_EINVAL);
+    struct group g;
+    if (!group_find((HANDLE)process, &g) || !g.on_console)
+        return dino__fail(DINO_ENOTSUP);
+    if (WaitForSingleObject((HANDLE)process, 0) == WAIT_OBJECT_0)
+        return 0;
+    // A process group's ID is its first process's ID.
+    return GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, GetProcessId((HANDLE)process))
+        ? 0
+        : dino__fail_os();
+}
+
+int dino_process_kill_tree(dino_process_t process)
+{
+    struct group g;
+    if (process == DINO_INVALID_PROCESS || !group_find((HANDLE)process, &g))
+        return dino__fail(DINO_EINVAL);
+    return TerminateJobObject(g.job, KILLED_BY_DINO) ? 0 : dino__fail_os();
 }
 
 uint64_t dino_process_id(dino_process_t process)

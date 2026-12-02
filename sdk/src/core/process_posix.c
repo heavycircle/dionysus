@@ -187,11 +187,15 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     sigemptyset(&none);
     sigemptyset(&pipe_only);
     sigaddset(&pipe_only, SIGPIPE);
+    short spawn_flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+    // Process group 0: the child's own pid, so it leads the group.
+    if (opts && opts->new_group)
+        spawn_flags |= POSIX_SPAWN_SETPGROUP;
     rc = posix_spawnattr_setsigmask(&attr, &none);
     if (rc == 0)
         rc = posix_spawnattr_setsigdefault(&attr, &pipe_only);
     if (rc == 0)
-        rc = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+        rc = posix_spawnattr_setflags(&attr, spawn_flags);
     if (rc != 0)
         goto failed;
 
@@ -257,6 +261,36 @@ int dino_process_kill(dino_process_t process)
     if (process == DINO_INVALID_PROCESS)
         return dino__fail(DINO_EINVAL);
     return kill(TO_PID(process), SIGKILL) == 0 ? 0 : dino__fail_os();
+}
+
+// new_group made the child the leader of its own group, until it's reaped.
+static int leads_group(pid_t pid)
+{
+    return getpgid(pid) == pid;
+}
+
+// ESRCH: the group's processes have all exited, which a kill of one that
+// already exited (a zombie until it's waited for) reports as success too.
+static int signal_group(pid_t pid, int sig)
+{
+    return kill(-pid, sig) == 0 || errno == ESRCH ? 0 : dino__fail_os();
+}
+
+int dino_process_terminate(dino_process_t process)
+{
+    if (process == DINO_INVALID_PROCESS)
+        return dino__fail(DINO_EINVAL);
+    pid_t pid = TO_PID(process);
+    if (leads_group(pid))
+        return signal_group(pid, SIGTERM);
+    return kill(pid, SIGTERM) == 0 ? 0 : dino__fail_os();
+}
+
+int dino_process_kill_tree(dino_process_t process)
+{
+    if (process == DINO_INVALID_PROCESS || !leads_group(TO_PID(process)))
+        return dino__fail(DINO_EINVAL);
+    return signal_group(TO_PID(process), SIGKILL);
 }
 
 // One small thread per detached child, ending when the child does: no state

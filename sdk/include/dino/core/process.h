@@ -70,6 +70,15 @@ typedef struct
     dino_stdio_t       stdin_mode, stdout_mode, stderr_mode;
     /** The pipe ends for streams set to DINO_STDIO_PIPE_END. Since 1.0. */
     dino_pipe_t stdin_pipe, stdout_pipe, stderr_pipe;
+    /**
+     * Nonzero: the child and everything it starts form a group of their own,
+     * which dino_process_terminate asks to stop and dino_process_kill_tree
+     * ends as one. A process group on POSIX; a new process group and a job
+     * object on Windows. The terminal's Ctrl-C no longer reaches the group,
+     * and on POSIX a child in it that reads the terminal is stopped (SIGTTIN):
+     * give it DINO_STDIO_NULL or a pipe for stdin. Since 1.2.
+     */
+    int new_group;
 } dino_process_spawn_opts_t;
 
 /**
@@ -189,6 +198,41 @@ int dino_process_wait(dino_process_t process, dino_process_status_t *status);
  * @return 0 on success (including when it had already exited), -1 on error.
  */
 int dino_process_kill(dino_process_t process);
+
+/**
+ * Ask a process to stop, so it can clean up: SIGTERM on POSIX, and on Windows
+ * CTRL_BREAK_EVENT, which only a child spawned with new_group can be sent. For
+ * a child spawned with new_group, every process in its group is asked. Since
+ * 1.2.
+ *
+ * The child may take its time or ignore the request: wait with
+ * dino_process_wait_timeout, then dino_process_kill or dino_process_kill_tree.
+ * See docs/sdk/event.md for a child that wants to react. One that doesn't
+ * react ends at once: on Windows as a Ctrl-C would end it (status.signal is
+ * SIGINT), on POSIX by SIGTERM.
+ *
+ * @param  process  Handle from dino_process_spawn, not yet waited for.
+ * @return 0 on success (including when it had already exited), -1 on error:
+ *         DINO_ENOTSUP on Windows for a child spawned without new_group, or
+ *         when this process has no console to send the event through (a GUI
+ *         program, a service).
+ */
+int dino_process_terminate(dino_process_t process);
+
+/**
+ * End a process spawned with new_group and everything it started, at once,
+ * as dino_process_kill ends one process: SIGKILL to its process group on
+ * POSIX, TerminateJobObject on Windows. Still wait for it afterwards. Since 1.2.
+ *
+ * On POSIX a descendant that left the group (setsid or setpgid, as daemons
+ * do) keeps running. On Windows none can leave the job.
+ *
+ * @param  process  Handle from dino_process_spawn with new_group, not yet
+ *                  waited for.
+ * @return 0 on success (including when they had already exited), -1 on error:
+ *         DINO_EINVAL for a process spawned without new_group.
+ */
+int dino_process_kill_tree(dino_process_t process);
 
 /**
  * Let a process run on without waiting for it: start and forget. The handle

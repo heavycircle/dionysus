@@ -631,6 +631,112 @@ UTEST(process, kill_after_the_child_exited_succeeds)
 }
 
 #ifndef _WIN32
+// Reads one line (without its line ending) from p, or "" at end of file.
+static void read_line(dino_pipe_t p, char *buf, int size)
+{
+    int n = 0;
+    while (n < size - 1 && dino_pipe_read(p, buf + n, 1) == 1 && buf[n] != '\n')
+        n++;
+    buf[n] = '\0';
+    strip_cr(buf);
+}
+
+UTEST(process, terminate_lets_a_child_in_its_own_group_clean_up)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-stop", NULL };
+#else
+    const char *const argv[]
+        = SHELL("trap 'echo bye; exit 3' TERM; echo ready; while :; do sleep 1; done");
+#endif
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.new_group                 = 1;
+    opts.stdin_mode                = DINO_STDIO_NULL;
+    opts.stdout_mode               = DINO_STDIO_PIPE;
+    dino_process_t       p;
+    dino_process_pipes_t pipes;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, &opts, &pipes));
+    char line[64];
+    read_line(pipes.out, line, sizeof(line));
+    EXPECT_STREQ("ready", line);
+    EXPECT_EQ(0, dino_process_terminate(p));
+    read_line(pipes.out, line, sizeof(line));
+    EXPECT_STREQ("bye", line);
+    dino_pipe_close(pipes.out);
+    dino_process_status_t status = { -1, 0 };
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+    EXPECT_EQ(3, status.code);
+}
+
+UTEST(process, terminate_without_a_group)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-sleep", NULL };
+#else
+    const char *const argv[] = SHELL("exec sleep 60");
+#endif
+    dino_process_t p;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, NULL, NULL));
+    dino_process_status_t status = { -1, 0 };
+#ifdef _WIN32
+    // Windows can ask only a process group to stop.
+    EXPECT_EQ(-1, dino_process_terminate(p));
+    EXPECT_EQ(DINO_ENOTSUP, dino_error());
+    dino_process_kill(p);
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+#else
+    EXPECT_EQ(0, dino_process_terminate(p));
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+    EXPECT_EQ(SIGTERM, status.signal);
+#endif
+}
+
+// The grandchild holds the stdout pipe, so its end of file means the whole
+// tree is gone.
+UTEST(process, kill_tree_ends_what_the_child_started)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-tree", NULL };
+#else
+    const char *const argv[] = SHELL("sleep 60 & echo ready; wait");
+#endif
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.new_group                 = 1;
+    opts.stdin_mode                = DINO_STDIO_NULL;
+    opts.stdout_mode               = DINO_STDIO_PIPE;
+    dino_process_t       p;
+    dino_process_pipes_t pipes;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, &opts, &pipes));
+    char line[64];
+    read_line(pipes.out, line, sizeof(line));
+    EXPECT_STREQ("ready", line);
+    EXPECT_EQ(0, dino_process_kill_tree(p));
+    char rest[64];
+    EXPECT_EQ(0, read_all(pipes.out, rest, sizeof(rest)));
+    dino_pipe_close(pipes.out);
+    dino_process_status_t status = { -1, 0 };
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+    EXPECT_EQ(DINO_EXIT_KILLED, status.code);
+    EXPECT_EQ(9, status.signal);
+}
+
+UTEST(process, kill_tree_needs_a_group)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-sleep", NULL };
+#else
+    const char *const argv[] = SHELL("exec sleep 60");
+#endif
+    dino_process_t p;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, NULL, NULL));
+    EXPECT_EQ(-1, dino_process_kill_tree(p));
+    EXPECT_EQ(DINO_EINVAL, dino_error());
+    EXPECT_EQ(-1, dino_process_kill_tree(DINO_INVALID_PROCESS));
+    EXPECT_EQ(-1, dino_process_terminate(DINO_INVALID_PROCESS));
+    dino_process_kill(p);
+    EXPECT_EQ(0, dino_process_wait(p, NULL));
+}
+
 UTEST(process, signal_is_reported_as_128_plus_its_number)
 {
     const char *const argv[] = SHELL("kill -TERM $$");
@@ -1271,6 +1377,15 @@ UTEST(process, run_shell_runs_a_command_line)
 UTEST_STATE();
 
 #ifdef _WIN32
+static volatile LONG g_stop;
+
+static BOOL WINAPI on_stop(DWORD event)
+{
+    (void)event;
+    g_stop = 1;
+    return TRUE;
+}
+
 // The child side of the Windows tests. --child-echo splits the command line
 // with CommandLineToArgvW, Windows' own parser, and prints each argument as
 // UTF-8, so it checks the quoting and the UTF-16 conversion.
@@ -1329,6 +1444,28 @@ static int child_main(const char *mode)
     if (strcmp(mode, "--child-linger") == 0)
     {
         dino_sleep_ms(6000);
+        return 0;
+    }
+    if (strcmp(mode, "--child-stop") == 0)
+    {
+        SetConsoleCtrlHandler(on_stop, TRUE);
+        puts("ready");
+        fflush(stdout);
+        for (int i = 0; i < 3000 && !g_stop; i++)
+            dino_sleep_ms(10);
+        puts(g_stop ? "bye" : "never asked");
+        return 3;
+    }
+    if (strcmp(mode, "--child-tree") == 0)
+    {
+        // The grandchild inherits this process's stdout.
+        const char *const argv[] = { self_path, "--child-sleep", NULL };
+        dino_process_t    p;
+        if (dino_process_spawn(&p, argv, NULL, NULL) != 0)
+            return 1;
+        puts("ready");
+        fflush(stdout);
+        dino_sleep_ms(60000);
         return 0;
     }
     return 2;

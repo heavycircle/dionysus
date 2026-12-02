@@ -9,9 +9,10 @@ almost everything here: a removed or renamed name fails to build, and the error 
 
 ### New
 
-| Area  | Added                                                                                       |
-| ----- | ------------------------------------------------------------------------------------------- |
-| Files | `fsync` on Windows, where MinGW lacks it, with Linux's errors ([fs](fs.md#writing-to-disk)) |
+| Area      | Added                                                                                                                                                                                                              |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Files     | `fsync` on Windows, where MinGW lacks it, with Linux's errors ([fs](fs.md#writing-to-disk))                                                                                                                        |
+| Processes | `new_group` in the spawn options, `dino_process_terminate` to ask a child to stop, and `dino_process_kill_tree` to end it and everything it started ([processes](process.md#stopping-a-child-and-what-it-started)) |
 
 A project that defines `fsync` itself on Windows as a macro (`#define fsync _commit`) keeps working. One that defines it as a function with a different signature gets a conflicting-types error: remove it, or set `DINO_NO_LIBC_SHIMS` before `project()`.
 
