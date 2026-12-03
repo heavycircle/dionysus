@@ -19,6 +19,14 @@
 // a pipe holds, so one thread that wrote all, then read all, would hang.
 #define LINES 4000
 
+// On Linux the child is tr, since qemu-user can't exec another emulated
+// program; run this one with --child to try the stdin thread there.
+#ifdef _WIN32
+#define CHILD(self) { self, "--child", NULL }
+#else
+#define CHILD(self) { "/bin/sh", "-c", "exec tr a-z A-Z", NULL }
+#endif
+
 // ---- The child: a stdin thread hands chunks to the loop ----
 
 static pthread_mutex_t   lock = PTHREAD_MUTEX_INITIALIZER;
@@ -113,7 +121,8 @@ enum
 
 static int parent(const char *self)
 {
-    const char *const         argv[] = { self, "--child", NULL };
+    (void)self;
+    const char *const         argv[] = CHILD(self);
     dino_process_spawn_opts_t opts   = { 0 };
     opts.stdin_mode                  = DINO_STDIO_PIPE;
     opts.stdout_mode                 = DINO_STDIO_PIPE;
