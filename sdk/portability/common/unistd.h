@@ -4,11 +4,17 @@
 
 #include "dino_portability.h"
 
-// MinGW has no fsync or getentropy; the SDK defines them (sdk/src/libc).
+// MinGW has no fsync, getentropy or sysconf; the SDK defines them
+// (sdk/src/libc), sysconf for the CPU counts only. Linux's values.
 #if defined(_WIN32) && defined(_UNISTD_H) && !defined(DINO_NO_LIBC_SHIMS) && !defined(DINO__UNISTD_SHIMS)
 #define DINO__UNISTD_SHIMS
 int fsync(int fd);
 int getentropy(void *buffer, size_t length);
+#ifndef _SC_NPROCESSORS_ONLN
+#define _SC_NPROCESSORS_CONF 83
+#define _SC_NPROCESSORS_ONLN 84
+long sysconf(int name);
+#endif
 #endif
 
 #if defined(DINO__WARNINGS) && !defined(DINO__UNISTD_H) && (defined(_UNISTD_H))

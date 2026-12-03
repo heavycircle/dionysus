@@ -67,8 +67,12 @@ if(WIN32)
         src/libc/poll_win32.c
         src/libc/remove_win32.c
         src/libc/rename_win32.c
-        src/libc/setenv_win32.c)
+        src/libc/setenv_win32.c
+        src/libc/sysconf_win32.c)
     target_link_libraries(dino_libc PRIVATE advapi32 ws2_32)
+    # The wrappers declare these calls: each definition is checked against
+    # its declaration, and sysconf gets its _SC_* names.
+    target_include_directories(dino_libc PRIVATE portability/common)
 endif()
 
 # Optional extras built on dino_core (logging, ...), kept out of the core library.
