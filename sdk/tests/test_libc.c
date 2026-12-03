@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h> // gethostname on Windows, where it is Winsock's
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -150,6 +151,25 @@ UTEST(libc, fsync_fails_at_once_on_a_pipe)
     EXPECT_EQ(EINVAL, errno);
     close(fds[0]);
     close(fds[1]);
+}
+
+// The SDK defines sysconf on Windows (sdk/src/libc), for the CPU counts only.
+UTEST(libc, sysconf_counts_the_cpus)
+{
+    long online = sysconf(_SC_NPROCESSORS_ONLN);
+    EXPECT_GE(online, 1);
+    EXPECT_LE(online, sysconf(_SC_NPROCESSORS_CONF));
+    errno = 0;
+    EXPECT_EQ(-1, sysconf(-1));
+    EXPECT_EQ(EINVAL, errno);
+}
+
+// Winsock's on Windows, which a socket header starts before main().
+UTEST(libc, gethostname_with_a_socket_header)
+{
+    char name[256] = { 0 };
+    ASSERT_EQ(0, gethostname(name, sizeof(name)));
+    EXPECT_GT(strlen(name), 0u);
 }
 
 UTEST_MAIN()
