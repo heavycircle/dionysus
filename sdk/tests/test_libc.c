@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -173,6 +174,47 @@ UTEST(libc, gethostname_with_a_socket_header)
     char name[256] = { 0 };
     ASSERT_EQ(0, gethostname(name, sizeof(name)));
     EXPECT_GT(strlen(name), 0u);
+}
+
+// The SDK defines timegm on Windows (sdk/src/libc), where MinGW lacks it.
+UTEST(libc, timegm_inverts_gmtime_r)
+{
+    struct tm tm;
+    memset(&tm, 0, sizeof(tm));
+    tm.tm_year = 123; // 2023-11-14 22:13:20 UTC
+    tm.tm_mon  = 10;
+    tm.tm_mday = 14;
+    tm.tm_hour = 22;
+    tm.tm_min  = 13;
+    tm.tm_sec  = 20;
+    EXPECT_EQ((time_t)1700000000, timegm(&tm));
+    // Out-of-range fields are normalized: November 31st is December 1st.
+    tm.tm_mday = 31;
+    EXPECT_EQ((time_t)1700000000 + 17 * 86400, timegm(&tm));
+    EXPECT_EQ(11, tm.tm_mon);
+    EXPECT_EQ(1, tm.tm_mday);
+    // Past 2038, which a 32-bit time_t can't hold.
+    const time_t later = (time_t)4102444800; // 2100-01-01
+    struct tm    back;
+    ASSERT_TRUE(gmtime_r(&later, &back) == &back);
+    EXPECT_EQ(later, timegm(&back));
+}
+
+// The SDK defines ioctl on Windows (sdk/src/libc) for TIOCGWINSZ only. A file
+// isn't a terminal on any target; a real console's size needs one, which CI lacks.
+UTEST(libc, ioctl_tiocgwinsz_refuses_what_isnt_a_terminal)
+{
+    struct winsize ws;
+    FILE          *f = fopen(SYNC_FILE, "wb");
+    ASSERT_TRUE(f != NULL);
+    errno = 0;
+    EXPECT_EQ(-1, ioctl(fileno(f), TIOCGWINSZ, &ws));
+    EXPECT_EQ(ENOTTY, errno);
+    fclose(f);
+    remove(SYNC_FILE);
+    errno = 0;
+    EXPECT_EQ(-1, ioctl(-1, TIOCGWINSZ, &ws));
+    EXPECT_EQ(EBADF, errno);
 }
 
 UTEST_MAIN()
