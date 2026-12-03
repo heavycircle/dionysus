@@ -1,3 +1,7 @@
+// First: on Windows it is Winsock, which must come before <windows.h>. It
+// declares gethostname there.
+#include <sys/socket.h>
+
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -9,7 +13,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/socket.h> // gethostname on Windows, where it is Winsock's
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
