@@ -6,7 +6,7 @@ Write plain C. Every target links a real C library (musl on Linux, MinGW-w64's r
 2. **There is no standard form.** Waiting on sockets and pipes together has no portable call at all.
 3. **It is measurably smaller or faster.** A `dino_*` call that is neither, and has no semantic reason, is a bug in the SDK.
 
-Where a standard name exists but Windows gets it wrong, the SDK fixes Windows behind that name instead of adding a new one: UTF-8 in `fopen`, `getenv` and `argv`, and its own Windows `rename`, `remove`, `setenv`, `unsetenv`, `getentropy` and `fsync`. A project with its own definitions of those sets `DINO_NO_LIBC_SHIMS` before `project()`.
+Where a standard name exists but Windows gets it wrong, the SDK fixes Windows behind that name instead of adding a new one: UTF-8 in `fopen`, `getenv` and `argv`, and its own Windows `rename`, `remove`, `setenv`, `unsetenv`, `getentropy`, `fsync` and `sysconf`. A project with its own definitions of those sets `DINO_NO_LIBC_SHIMS` before `project()`.
 
 ## Use the C library
 
@@ -25,7 +25,8 @@ Where a standard name exists but Windows gets it wrong, the SDK fixes Windows be
 | Elapsed time    | `clock_gettime(CLOCK_MONOTONIC)`                                                                                          | works everywhere; on Windows it pulls in winpthreads, about 25 KB more than [`dino_time_monotonic_ns`](time.md)                                                                                                                                                                                                                                                                            |
 | Threads         | `pthread_*`, `pthread_rwlock_*`, `sem_*`, `_Thread_local`                                                                 | winpthreads on Windows, linked statically (about 8–10 KB). musl's default thread stack is 128 KiB, Windows' 16 MiB: set it with `pthread_attr_setstacksize` for deep recursion                                                                                                                                                                                                             |
 | Atomics         | `stdatomic.h`                                                                                                             | C11 atomics work on every target                                                                                                                                                                                                                                                                                                                                                           |
-| This process    | `getpid`, `exit`, `atexit`                                                                                                |                                                                                                                                                                                                                                                                                                                                                                                            |
+| This process    | `getpid`, `exit`, `atexit`                                                                                                |
+| This machine    | `sysconf(_SC_NPROCESSORS_ONLN)` (to size a thread pool), `gethostname`                                                    | the SDK defines `sysconf` on Windows for `_SC_NPROCESSORS_ONLN` and `_SC_NPROCESSORS_CONF` only; other names fail with `EINVAL`. `gethostname` is Winsock's on Windows: include `<sys/socket.h>` as well as `<unistd.h>`, and the SDK starts Winsock before `main()`                                                                                                                       |     |
 | Arguments       | `getopt`, `getopt_long` (`getopt.h`)                                                                                      | the same on every target: `getopt` stops at the first argument that isn't an option, as POSIX says, and `getopt_long` reorders `argv` so options after file names still count. `argv` is UTF-8 on Windows too                                                                                                                                                                              |
 | Environment     | `getenv`, `setenv`, `unsetenv`                                                                                            | the SDK defines `setenv` and `unsetenv` on Windows, where MinGW has neither. UTF-8 on Windows 10 1903 and later, through the manifest dino links. Windows' C runtime can't hold an empty variable, so after `setenv(name, "", 1)` `getenv` returns `NULL` there                                                                                                                            |
 | Ctrl-C          | `signal(SIGINT, handler)` setting a `volatile sig_atomic_t`                                                               | on Windows the handler runs on another thread, `SIGTERM` is never sent, and closing the console ends the program without a signal. To stop an event loop on any of them, see [stopping on Ctrl-C](event.md#stopping-on-ctrl-c-sigterm-or-a-closed-console)                                                                                                                                 |
@@ -53,21 +54,20 @@ The build warns at the calls in the second column that misbehave somewhere, nami
 
 What MinGW lacks that musl has, and what to write instead:
 
-| Missing on Windows             | Instead                                                                            |
-| ------------------------------ | ---------------------------------------------------------------------------------- |
-| `aligned_alloc`                | `_aligned_malloc`, freed with `_aligned_free` (not `free`)                         |
-| `memmem`, `strsep`             | a short loop; `strtok_r` where empty fields don't matter                           |
-| `getline`, `getdelim`          | `fgets` in a loop                                                                  |
-| `timegm`                       | `_mkgmtime`                                                                        |
-| `strptime`                     | `sscanf` into a `struct tm`                                                        |
-| `realpath`                     | `_fullpath`, which neither resolves symbolic links nor checks that the path exists |
-| `strerror_r`                   | `strerror_s`, with its arguments in a different order                              |
-| `sysconf`, `getpagesize`       | `GetSystemInfo`                                                                    |
-| `gethostname` without Winsock  | `gethostname` from `<winsock2.h>`, after Winsock is started                        |
-| `lstat`, `symlink`, `readlink` | none: symbolic links need Developer Mode or a privilege on Windows                 |
-| `flock`, `fcntl` locks         | `LockFileEx`                                                                       |
-| `mmap` (`sys/mman.h`)          | `CreateFileMapping` and `MapViewOfFile`                                            |
-| `termios`, `ioctl(TIOCGWINSZ)` | the console API (`SetConsoleMode`, `GetConsoleScreenBufferInfo`)                   |
+| Missing on Windows                             | Instead                                                                            |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `aligned_alloc`                                | `_aligned_malloc`, freed with `_aligned_free` (not `free`)                         |
+| `memmem`, `strsep`                             | a short loop; `strtok_r` where empty fields don't matter                           |
+| `getline`, `getdelim`                          | `fgets` in a loop                                                                  |
+| `timegm`                                       | `_mkgmtime`                                                                        |
+| `strptime`                                     | `sscanf` into a `struct tm`                                                        |
+| `realpath`                                     | `_fullpath`, which neither resolves symbolic links nor checks that the path exists |
+| `strerror_r`                                   | `strerror_s`, with its arguments in a different order                              |
+| `getpagesize`, `sysconf` beyond the CPU counts | `GetSystemInfo`                                                                    |
+| `lstat`, `symlink`, `readlink`                 | none: symbolic links need Developer Mode or a privilege on Windows                 |
+| `flock`, `fcntl` locks                         | `LockFileEx`                                                                       |
+| `mmap` (`sys/mman.h`)                          | `CreateFileMapping` and `MapViewOfFile`                                            |
+| `termios`, `ioctl(TIOCGWINSZ)`                 | the console API (`SetConsoleMode`, `GetConsoleScreenBufferInfo`)                   |
 
 Put per-platform code like this in separate files selected in CMake, not `#ifdef` blocks in shared code (see [platform-specific code](../guide/projects.md#platform-specific-code)).
 
