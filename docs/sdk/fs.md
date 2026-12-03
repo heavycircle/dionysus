@@ -131,8 +131,9 @@ Executables made with `dino_executable()` and `dino_test()` run with UTF-8 as th
 
 - **A manifest** linked into each Windows executable (`activeCodePage`), which Windows 10 version 1903 and later honor. Older Windows ignores it, and the C library's functions use the system's ANSI code page there; the SDK's functions take UTF-8 either way.
 - **The console's code page** is set to UTF-8 while the program runs, so what it prints shows correctly, and put back as it was when it exits.
+- **ANSI escape sequences** (colors, cursor movement) work in the console from 1.2, as in a Linux terminal: the SDK turns on the console's VT processing for stdout and stderr at startup, on Windows 10 and later, and puts the old mode back at exit. Check `isatty(fileno(stdout))` before printing colors, so a pipe or a file doesn't get them.
 
-A project that links a manifest of its own sets `DINO_NO_UTF8_MANIFEST` (an executable can have only one), and adds `<activeCodePage>UTF-8</activeCodePage>` to its own manifest to keep this. Executables made with plain `add_executable()` don't get it.
+A project that links a manifest of its own sets `DINO_NO_UTF8_MANIFEST` (an executable can have only one), which also leaves out the console setup, and adds `<activeCodePage>UTF-8</activeCodePage>` to its own manifest to keep this. Executables made with plain `add_executable()` don't get it.
 
 ## Stdio for programs the kernel starts
 
