@@ -118,7 +118,7 @@ int dino_event_del_socket(dino_event_loop_t loop, dino_socket_t sock);
  *
  * Only read ends can be watched, and only for DINO_EVENT_READ: Windows has no
  * signal for a pipe having room to write, so write ends are refused on every
- * platform alike.
+ * platform alike. Feed a write end from a thread instead (docs/sdk/event.md).
  *
  * On Windows a pipe end is tied to the first loop it joins for as long as it
  * exists: it can leave and rejoin that loop, but adding it to another loop

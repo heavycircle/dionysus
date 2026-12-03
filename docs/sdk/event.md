@@ -234,13 +234,40 @@ sigaction(SIGHUP, &sa, NULL);  // the terminal closed
 ## Pipes and processes
 
 - **Pipes:** only read ends can be watched, and only for `DINO_EVENT_READ`. Windows has no
-  "room to write" signal for pipes. A pipe reports `READ` while data is waiting, then `READ` with
+  "room to write" signal for pipes; feed a child's stdin [from a thread](#feeding-a-childs-stdin-and-reading-stdin). A pipe reports `READ` while data is waiting, then `READ` with
   `HANGUP` once every write end has closed and what was written before is read, so a handler that stops at `HANGUP` loses nothing.
 - **One loop per pipe end:** on Windows a pipe end belongs to the first loop it joins for as long as
   it exists. Keep each pipe end in one loop.
 - **Processes:** `dino_event_add_process` reports the exit once. Then `dino_event_del_process` it and
   `dino_process_wait` for the exit code, which returns at once. On Linux this needs kernel 5.3 or
   later (pidfds).
+
+## Feeding a child's stdin, and reading stdin
+
+Two things a loop can't watch: room to write into a pipe, and a handle the SDK didn't open, such as stdin (a console, a pipe or a file, each needing a different mechanism on Windows), a serial port or an inotify descriptor. Give each its own thread. [`child_io_example`](../../examples/child_io_example/main.c) does both.
+
+- **Writing to a child's stdin:** a thread writes with `dino_pipe_write`, which blocks while the pipe is full, then closes the write end so the child sees the end of its input. The loop meanwhile reads the child's stdout. One thread that wrote everything before reading would hang once both pipes filled up.
+- **Reading stdin or another handle:** a thread makes the blocking `read` calls, appends what it got to a queue under a mutex, and calls `dino_event_wake`. On `DINO_EVENT_WAKE` the loop takes the whole queue at once, since wakes not yet reported merge into one. The thread sets a flag under the same mutex at end of file.
+
+```c
+static void *read_stdin(void *arg) // the thread
+{
+    char    buf[4096];
+    ssize_t n;
+    while ((n = read(STDIN_FILENO, buf, sizeof(buf))) > 0)
+    {
+        pthread_mutex_lock(&lock);
+        append(&queue, buf, n);
+        pthread_mutex_unlock(&lock);
+        dino_event_wake(loop);
+    }
+    pthread_mutex_lock(&lock);
+    stdin_done = 1;
+    pthread_mutex_unlock(&lock);
+    dino_event_wake(loop);
+    return NULL;
+}
+```
 
 ## Pitfalls
 
