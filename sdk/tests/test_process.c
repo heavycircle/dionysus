@@ -301,6 +301,92 @@ UTEST(process, environment_replaces_the_parents)
 
 // Windows ends its environment block at an empty entry, dropping every later
 // variable, so both platforms refuse one, and one without '='.
+// Prints each named variable's value, or "unset".
+#ifdef _WIN32
+#define ENV_CHILD(...) { self_path, "--child-env", __VA_ARGS__, NULL }
+#else
+// ${X-unset} prints "unset" only for a variable that isn't set at all.
+#define ENV_CHILD(...)                                                                             \
+    { "/bin/sh", "-c", "for v; do eval \"echo \\\"\\${$v-unset}\\\"\"; done", "sh", __VA_ARGS__,   \
+        NULL }
+#endif
+
+UTEST(process, env_add_changes_the_parents)
+{
+    ASSERT_EQ(0, setenv("DINO_ADD_KEEP", "kept", 1));
+    ASSERT_EQ(0, setenv("DINO_ADD_CHANGE", "old", 1));
+    ASSERT_EQ(0, setenv("DINO_ADD_GONE", "gone", 1));
+    const char *const argv[]
+        = ENV_CHILD("DINO_ADD_KEEP", "DINO_ADD_CHANGE", "DINO_ADD_GONE", "DINO_ADD_NEW");
+    const char *const add[]        = { "DINO_ADD_NEW=first", "DINO_ADD_CHANGE=new", "DINO_ADD_GONE",
+               "DINO_ADD_NEW=last", NULL };
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.env_add                   = add;
+    char out[256];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("kept\nnew\nunset\nlast\n", out);
+    // The parent's own environment is unchanged.
+    EXPECT_STREQ("old", getenv("DINO_ADD_CHANGE"));
+    unsetenv("DINO_ADD_KEEP");
+    unsetenv("DINO_ADD_CHANGE");
+    unsetenv("DINO_ADD_GONE");
+}
+
+UTEST(process, env_add_changes_a_given_env)
+{
+    const char *const argv[] = ENV_CHILD("DINO_A", "DINO_B", "DINO_C");
+#ifdef _WIN32
+    char        systemroot[MAX_PATH + 16] = "SYSTEMROOT=";
+    const char *root                      = getenv("SYSTEMROOT");
+    snprintf(systemroot + 11, MAX_PATH, "%s", root ? root : "");
+    const char *const env[] = { "DINO_A=1", "DINO_B=2", systemroot, NULL };
+#else
+    const char *const env[] = { "DINO_A=1", "DINO_B=2", NULL };
+#endif
+    const char *const         add[] = { "DINO_B", "DINO_C=3", NULL };
+    dino_process_spawn_opts_t opts  = { 0 };
+    opts.env                        = env;
+    opts.env_add                    = add;
+    char out[256];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("1\nunset\n3\n", out);
+}
+
+#ifdef _WIN32
+UTEST(process, env_add_names_ignore_case_on_windows)
+{
+    ASSERT_EQ(0, setenv("DINO_ADD_CASE", "upper", 1));
+    const char *const         argv[] = ENV_CHILD("DINO_ADD_CASE");
+    const char *const         add[]  = { "dino_add_case=lower", NULL };
+    dino_process_spawn_opts_t opts   = { 0 };
+    opts.env_add                     = add;
+    char out[256];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("lower\n", out);
+    unsetenv("DINO_ADD_CASE");
+}
+#endif
+
+UTEST(process, env_add_in_run_and_its_errors)
+{
+    const char *const       argv[] = ENV_CHILD("DINO_RUN");
+    const char *const       add[]  = { "DINO_RUN=ran", NULL };
+    dino_process_run_opts_t ropts  = { 0 };
+    ropts.env_add                  = add;
+    dino_process_result_t r;
+    ASSERT_EQ(0, dino_process_run(argv, &ropts, &r));
+    strip_cr(r.out);
+    EXPECT_STREQ("ran\n", r.out);
+    dino_process_result_free(&r);
+
+    const char *const         empty[] = { "DINO_RUN=ran", "", NULL };
+    dino_process_spawn_opts_t opts    = { 0 };
+    opts.env_add                      = empty;
+    dino_process_t p;
+    EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
+    EXPECT_EQ(DINO_EINVAL, dino_error());
+}
+
 UTEST(process, environment_entries_must_be_name_value)
 {
     const char *const         argv[]  = SHELL("exit 0");
@@ -631,6 +717,222 @@ UTEST(process, kill_after_the_child_exited_succeeds)
 }
 
 #ifndef _WIN32
+// Reads one line (without its line ending) from p, or "" at end of file.
+static void read_line(dino_pipe_t p, char *buf, int size)
+{
+    int n = 0;
+    while (n < size - 1 && dino_pipe_read(p, buf + n, 1) == 1 && buf[n] != '\n')
+        n++;
+    buf[n] = '\0';
+    strip_cr(buf);
+}
+
+UTEST(process, terminate_lets_a_child_in_its_own_group_clean_up)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-stop", NULL };
+#else
+    const char *const argv[]
+        = SHELL("trap 'echo bye; exit 3' TERM; echo ready; while :; do sleep 1; done");
+#endif
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.new_group                 = 1;
+    opts.stdin_mode                = DINO_STDIO_NULL;
+    opts.stdout_mode               = DINO_STDIO_PIPE;
+    dino_process_t       p;
+    dino_process_pipes_t pipes;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, &opts, &pipes));
+    char line[64];
+    read_line(pipes.out, line, sizeof(line));
+    EXPECT_STREQ("ready", line);
+    EXPECT_EQ(0, dino_process_terminate(p));
+    read_line(pipes.out, line, sizeof(line));
+    EXPECT_STREQ("bye", line);
+    dino_pipe_close(pipes.out);
+    dino_process_status_t status = { -1, 0 };
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+    EXPECT_EQ(3, status.code);
+}
+
+UTEST(process, terminate_without_a_group)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-sleep", NULL };
+#else
+    const char *const argv[] = SHELL("exec sleep 60");
+#endif
+    dino_process_t p;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, NULL, NULL));
+    dino_process_status_t status = { -1, 0 };
+#ifdef _WIN32
+    // Windows can ask only a process group to stop.
+    EXPECT_EQ(-1, dino_process_terminate(p));
+    EXPECT_EQ(DINO_ENOTSUP, dino_error());
+    dino_process_kill(p);
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+#else
+    EXPECT_EQ(0, dino_process_terminate(p));
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+    EXPECT_EQ(SIGTERM, status.signal);
+#endif
+}
+
+// The grandchild holds the stdout pipe, so its end of file means the whole
+// tree is gone.
+UTEST(process, kill_tree_ends_what_the_child_started)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-tree", NULL };
+#else
+    const char *const argv[] = SHELL("sleep 60 & echo ready; wait");
+#endif
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.new_group                 = 1;
+    opts.stdin_mode                = DINO_STDIO_NULL;
+    opts.stdout_mode               = DINO_STDIO_PIPE;
+    dino_process_t       p;
+    dino_process_pipes_t pipes;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, &opts, &pipes));
+    char line[64];
+    read_line(pipes.out, line, sizeof(line));
+    EXPECT_STREQ("ready", line);
+    EXPECT_EQ(0, dino_process_kill_tree(p));
+    char rest[64];
+    EXPECT_EQ(0, read_all(pipes.out, rest, sizeof(rest)));
+    dino_pipe_close(pipes.out);
+    dino_process_status_t status = { -1, 0 };
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+    EXPECT_EQ(DINO_EXIT_KILLED, status.code);
+    EXPECT_EQ(9, status.signal);
+}
+
+UTEST(process, kill_tree_needs_a_group)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-sleep", NULL };
+#else
+    const char *const argv[] = SHELL("exec sleep 60");
+#endif
+    dino_process_t p;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, NULL, NULL));
+    EXPECT_EQ(-1, dino_process_kill_tree(p));
+    EXPECT_EQ(DINO_EINVAL, dino_error());
+    EXPECT_EQ(-1, dino_process_kill_tree(DINO_INVALID_PROCESS));
+    EXPECT_EQ(-1, dino_process_terminate(DINO_INVALID_PROCESS));
+    dino_process_kill(p);
+    EXPECT_EQ(0, dino_process_wait(p, NULL));
+}
+
+#define STDIO_FILE "test_process_stdio.txt"
+
+// Spawns argv with stdout (and stderr after it) going to STDIO_FILE in mode,
+// and waits for it.
+static int run_to_file(const char *const argv[], dino_stdio_t mode)
+{
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.stdin_mode                = DINO_STDIO_NULL;
+    opts.stdout_mode               = mode;
+    opts.stdout_path               = STDIO_FILE;
+    opts.stderr_mode               = DINO_STDIO_STDOUT;
+    dino_process_t p;
+    if (dino_process_spawn(&p, argv, &opts, NULL) != 0)
+        return -1;
+    dino_process_status_t status = { -1, 0 };
+    return dino_process_wait(p, &status) == 0 ? status.code : -1;
+}
+
+static void read_file(const char *path, char *buf, int size)
+{
+    FILE *f = fopen(path, "rb");
+    int   n = f ? (int)fread(buf, 1, (size_t)size - 1, f) : 0;
+    if (f)
+        fclose(f);
+    buf[n] = '\0';
+    strip_cr(buf);
+}
+
+UTEST(process, stdout_into_a_file_replaces_it)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-argv", "hi", NULL };
+    const char       *want   = "[hi]\n";
+#else
+    const char *const argv[] = SHELL("echo hi; echo err >&2");
+    const char       *want   = "hi\nerr\n";
+#endif
+    FILE *f = fopen(STDIO_FILE, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("older and longer content\n", f);
+    fclose(f);
+    EXPECT_EQ(0, run_to_file(argv, DINO_STDIO_FILE));
+    char buf[128];
+    read_file(STDIO_FILE, buf, sizeof(buf));
+    EXPECT_STREQ(want, buf);
+    remove(STDIO_FILE);
+}
+
+UTEST(process, stdout_appended_to_a_file)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-argv", "hi", NULL };
+    const char       *want   = "[hi]\n[hi]\n";
+#else
+    const char *const argv[] = SHELL("echo hi");
+    const char       *want   = "hi\nhi\n";
+#endif
+    remove(STDIO_FILE);
+    EXPECT_EQ(0, run_to_file(argv, DINO_STDIO_FILE_APPEND));
+    EXPECT_EQ(0, run_to_file(argv, DINO_STDIO_FILE_APPEND));
+    char buf[128];
+    read_file(STDIO_FILE, buf, sizeof(buf));
+    EXPECT_STREQ(want, buf);
+    remove(STDIO_FILE);
+}
+
+UTEST(process, stdin_from_a_file)
+{
+#ifdef _WIN32
+    const char *const argv[] = { self_path, "--child-cat", NULL };
+#else
+    const char *const argv[] = SHELL("cat");
+#endif
+    FILE *f = fopen(STDIO_FILE, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("from the file\n", f);
+    fclose(f);
+    dino_process_spawn_opts_t opts = { 0 };
+    opts.stdin_mode                = DINO_STDIO_FILE;
+    opts.stdin_path                = STDIO_FILE;
+    opts.stderr_mode               = DINO_STDIO_NULL;
+    char out[128];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("from the file\n", out);
+    remove(STDIO_FILE);
+}
+
+UTEST(process, stdio_file_errors)
+{
+    const char *const         argv[] = SHELL("exit 0");
+    dino_process_spawn_opts_t opts   = { 0 };
+    dino_process_t            p;
+    // A stdin file that isn't there fails the spawn as the open would.
+    remove(STDIO_FILE);
+    opts.stdin_mode = DINO_STDIO_FILE;
+    opts.stdin_path = STDIO_FILE;
+    EXPECT_TRUE(spawn_fails(argv, &opts));
+    const char *preload = getenv("LD_PRELOAD");
+    if (!preload || !strstr(preload, "vgpreload"))
+        EXPECT_EQ(DINO_ENOENT, dino_error());
+    // Appending to stdin, and a file mode without a path, are refused.
+    opts.stdin_mode = DINO_STDIO_FILE_APPEND;
+    EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
+    EXPECT_EQ(DINO_EINVAL, dino_error());
+    opts.stdin_mode  = DINO_STDIO_INHERIT;
+    opts.stdout_mode = DINO_STDIO_FILE;
+    EXPECT_EQ(-1, dino_process_spawn(&p, argv, &opts, NULL));
+    EXPECT_EQ(DINO_EINVAL, dino_error());
+}
+
 UTEST(process, signal_is_reported_as_128_plus_its_number)
 {
     const char *const argv[] = SHELL("kill -TERM $$");
@@ -1271,6 +1573,15 @@ UTEST(process, run_shell_runs_a_command_line)
 UTEST_STATE();
 
 #ifdef _WIN32
+static volatile LONG g_stop;
+
+static BOOL WINAPI on_stop(DWORD event)
+{
+    (void)event;
+    g_stop = 1;
+    return TRUE;
+}
+
 // The child side of the Windows tests. --child-echo splits the command line
 // with CommandLineToArgvW, Windows' own parser, and prints each argument as
 // UTF-8, so it checks the quoting and the UTF-16 conversion.
@@ -1331,7 +1642,40 @@ static int child_main(const char *mode)
         dino_sleep_ms(6000);
         return 0;
     }
+    if (strcmp(mode, "--child-stop") == 0)
+    {
+        SetConsoleCtrlHandler(on_stop, TRUE);
+        puts("ready");
+        fflush(stdout);
+        for (int i = 0; i < 3000 && !g_stop; i++)
+            dino_sleep_ms(10);
+        puts(g_stop ? "bye" : "never asked");
+        return 3;
+    }
+    if (strcmp(mode, "--child-tree") == 0)
+    {
+        // The grandchild inherits this process's stdout.
+        const char *const argv[] = { self_path, "--child-sleep", NULL };
+        dino_process_t    p;
+        if (dino_process_spawn(&p, argv, NULL, NULL) != 0)
+            return 1;
+        puts("ready");
+        fflush(stdout);
+        dino_sleep_ms(60000);
+        return 0;
+    }
     return 2;
+}
+
+// --child-env NAME...: print each variable's value, or "unset".
+static int child_env(int argc, const char *const argv[])
+{
+    for (int i = 2; i < argc; i++)
+    {
+        const char *value = getenv(argv[i]);
+        printf("%s\n", value ? value : "unset");
+    }
+    return 0;
 }
 
 // --child-argv: print each argument as the C runtime split it.
@@ -1358,6 +1702,8 @@ int main(int argc, const char *const argv[])
         return child_exit(argv[2]);
     if (argc > 1 && strcmp(argv[1], "--child-argv") == 0)
         return child_argv(argc, argv);
+    if (argc > 1 && strcmp(argv[1], "--child-env") == 0)
+        return child_env(argc, argv);
     if (argc > 1 && strncmp(argv[1], "--child-", 8) == 0)
         return child_main(argv[1]);
 #endif

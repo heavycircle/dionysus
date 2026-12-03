@@ -232,6 +232,35 @@ static wchar_t *environment_block(const char *const env[])
     return w;
 }
 
+// The parent's environment, which a child gets when env is NULL, as UTF-8
+// "NAME=value" strings: one allocation, the NULL-terminated pointers first.
+static char **parent_environment(void)
+{
+    wchar_t *block = GetEnvironmentStringsW();
+    if (!block)
+        return NULL;
+    size_t count = 1, bytes = 0;
+    for (wchar_t *w = block; *w; w += wcslen(w) + 1)
+    {
+        count++;
+        bytes += (size_t)WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    }
+    char **list = (char **)malloc(count * sizeof(char *) + bytes);
+    if (list)
+    {
+        char  *at = (char *)(list + count);
+        size_t i  = 0;
+        for (wchar_t *w = block; *w; w += wcslen(w) + 1)
+        {
+            list[i++] = at;
+            at += WideCharToMultiByte(CP_UTF8, 0, w, -1, at, (int)bytes, NULL, NULL);
+        }
+        list[i] = NULL;
+    }
+    FreeEnvironmentStringsW(block);
+    return list;
+}
+
 // An inheritable duplicate, so the original stays private to the parent.
 static HANDLE inheritable(HANDLE h)
 {
@@ -250,14 +279,39 @@ static HANDLE open_null(void)
     return h == INVALID_HANDLE_VALUE ? NULL : h;
 }
 
+// FILE_APPEND_DATA without FILE_WRITE_DATA: Windows puts every write at the
+// end, as O_APPEND does.
+static HANDLE open_file(const char *path, int i, dino_stdio_t mode)
+{
+    wchar_t *wpath = widen(path, -1);
+    if (!wpath)
+    {
+        SetLastError(ERROR_INVALID_NAME);
+        return NULL;
+    }
+    DWORD               access = i == 0                ? GENERIC_READ
+                      : mode == DINO_STDIO_FILE_APPEND ? FILE_APPEND_DATA | SYNCHRONIZE
+                                                       : GENERIC_WRITE;
+    DWORD               create = i == 0                ? OPEN_EXISTING
+                      : mode == DINO_STDIO_FILE_APPEND ? OPEN_ALWAYS
+                                                       : CREATE_ALWAYS;
+    SECURITY_ATTRIBUTES sa     = { sizeof(sa), NULL, TRUE };
+    HANDLE h = CreateFileW(wpath, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        &sa, create, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(wpath);
+    return h == INVALID_HANDLE_VALUE ? NULL : h;
+}
+
 static const DWORD std_ids[3] = { STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE };
 
 // The child's handle for stream i: always a new inheritable handle. given is
 // the caller's pipe end for DINO_STDIO_PIPE_END (a blocking one: see
 // dino_pipe_create_ex), stdout the child's stdout for DINO_STDIO_STDOUT.
-static HANDLE child_handle(
-    int i, dino_stdio_t mode, dino_process_pipes_t *pipes, dino_pipe_t given, HANDLE stdout_handle)
+static HANDLE child_handle(int i, dino_stdio_t mode, dino_process_pipes_t *pipes, dino_pipe_t given,
+    HANDLE stdout_handle, const char *path)
 {
+    if (mode == DINO_STDIO_FILE || mode == DINO_STDIO_FILE_APPEND)
+        return open_file(path, i, mode);
     if (mode == DINO_STDIO_PIPE_END)
         return inheritable((HANDLE)dino__pipe_to_os(given));
     if (mode == DINO_STDIO_STDOUT)
@@ -310,6 +364,79 @@ static wchar_t *shell_command_line(const char *command, wchar_t **application)
     return w;
 }
 
+// The code dino_process_kill gives TerminateProcess: the one Windows uses
+// itself for a process ended from outside, so that it can't be mistaken for
+// an exit(137) of the program's own.
+#define KILLED_BY_DINO 0x40010004 // DBG_TERMINATE_PROCESS
+
+// The job object of each child spawned with new_group, and whether it shares
+// this process's console (CTRL_BREAK_EVENT reaches only that). A table rather
+// than a field: a dino_process_t is the process HANDLE itself.
+struct group
+{
+    HANDLE process, job;
+    int    on_console;
+};
+
+static SRWLOCK       groups_lock = SRWLOCK_INIT;
+static struct group *groups;
+static size_t        groups_len, groups_cap;
+
+static int group_add(HANDLE process, HANDLE job, int on_console)
+{
+    int ok = 1;
+    AcquireSRWLockExclusive(&groups_lock);
+    if (groups_len == groups_cap)
+    {
+        size_t        cap  = groups_cap ? groups_cap * 2 : 8;
+        struct group *more = realloc(groups, cap * sizeof(*groups));
+        if (more)
+        {
+            groups     = more;
+            groups_cap = cap;
+        }
+        else
+            ok = 0;
+    }
+    if (ok)
+        groups[groups_len++] = (struct group) { process, job, on_console };
+    ReleaseSRWLockExclusive(&groups_lock);
+    return ok;
+}
+
+// The group of process, if it has one; 0 otherwise.
+static int group_find(HANDLE process, struct group *out)
+{
+    int found = 0;
+    AcquireSRWLockShared(&groups_lock);
+    for (size_t i = 0; i < groups_len && !found; i++)
+        if (groups[i].process == process)
+        {
+            *out  = groups[i];
+            found = 1;
+        }
+    ReleaseSRWLockShared(&groups_lock);
+    return found;
+}
+
+// Before the process handle is closed, so a new process given the same
+// handle value can't match. The job stays while processes are in it.
+static void group_forget(HANDLE process)
+{
+    HANDLE job = NULL;
+    AcquireSRWLockExclusive(&groups_lock);
+    for (size_t i = 0; i < groups_len; i++)
+        if (groups[i].process == process)
+        {
+            job       = groups[i].job;
+            groups[i] = groups[--groups_len];
+            break;
+        }
+    ReleaseSRWLockExclusive(&groups_lock);
+    if (job)
+        CloseHandle(job);
+}
+
 // Either argv, or a shell command line (dino__process_spawn_shell).
 static int spawn(dino_process_t *process, const char *const argv[], const char *shell,
     const dino_process_spawn_opts_t *opts, dino_process_pipes_t *pipes)
@@ -328,8 +455,26 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     dino_stdio_t modes[3];
     dino_pipe_t  given[3];
     if ((!shell && (!argv || !argv[0])) || !dino__process_modes(opts, modes, given)
-        || !dino__process_valid_env(opts ? opts->env : NULL))
+        || !dino__process_valid_env(opts ? opts->env : NULL)
+        || !dino__process_valid_env_add(opts ? opts->env_add : NULL))
         return dino__fail(DINO_EINVAL);
+    char             **parent    = NULL;
+    const char       **merged    = NULL;
+    const char *const *child_env = opts ? opts->env : NULL;
+    if (opts && opts->env_add)
+    {
+        parent = opts->env ? NULL : parent_environment();
+        merged = opts->env || parent
+            ? dino__process_merge_env(
+                  opts->env ? opts->env : (const char *const *)parent, opts->env_add, 1)
+            : NULL;
+        if (!merged)
+        {
+            free((void *)parent);
+            return dino__fail(DINO_ENOMEM);
+        }
+        child_env = merged;
+    }
 
     HANDLE                       std[3]  = { NULL, NULL, NULL };
     wchar_t                     *app     = NULL;
@@ -337,8 +482,9 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
                                 : is_batch(argv[0]) ? batch_command_line(argv, &app)
                                                     : command_line(argv);
     wchar_t                     *cwd     = opts && opts->cwd ? widen(opts->cwd, -1) : NULL;
-    wchar_t                     *env     = opts && opts->env ? environment_block(opts->env) : NULL;
+    wchar_t                     *env     = child_env ? environment_block(child_env) : NULL;
     LPPROC_THREAD_ATTRIBUTE_LIST attrs   = NULL;
+    HANDLE                       job     = NULL;
     int                          started = 0;
     // What failed is recorded at the end, after the cleanup, whose own calls
     // must not replace it.
@@ -346,7 +492,7 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
 
     // A string that isn't UTF-8, or a batch-file argument that quoting can't
     // protect; running out of memory is the unlikely third.
-    if (!cmd || (opts && opts->cwd && !cwd) || (opts && opts->env && !env))
+    if (!cmd || (opts && opts->cwd && !cwd) || (child_env && !env))
     {
         reason = DINO_EINVAL;
         goto done;
@@ -363,7 +509,7 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     }
     for (int i = 0; i < 3; i++)
     {
-        std[i] = child_handle(i, modes[i], pipes, given[i], std[1]);
+        std[i] = child_handle(i, modes[i], pipes, given[i], std[1], dino__process_path(opts, i));
         if (!std[i])
         {
             reason = dino__error_from_os();
@@ -403,8 +549,30 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     // open a console window for every console child.
     if (!GetConsoleWindow())
         flags |= CREATE_NO_WINDOW;
+    // Suspended until it's in the job, so nothing it starts escapes the job.
+    if (opts && opts->new_group)
+    {
+        job = CreateJobObjectW(NULL, NULL);
+        if (!job)
+        {
+            reason = dino__error_from_os();
+            goto done;
+        }
+        flags |= CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED;
+    }
     if (CreateProcessW(app, cmd, NULL, NULL, TRUE, flags, env, cwd, &si.StartupInfo, &pi))
     {
+        int assigned = !job || AssignProcessToJobObject(job, pi.hProcess);
+        if (!assigned || (job && !group_add(pi.hProcess, job, !(flags & CREATE_NO_WINDOW))))
+        {
+            reason = assigned ? DINO_ENOMEM : dino__error_from_os();
+            TerminateProcess(pi.hProcess, KILLED_BY_DINO);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            goto done;
+        }
+        job = NULL; // the table's now
+        ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
         *process = (dino_process_t)pi.hProcess;
         started  = 1;
@@ -417,6 +585,8 @@ static int spawn(dino_process_t *process, const char *const argv[], const char *
     }
 
 done:
+    if (job)
+        CloseHandle(job);
     if (attrs)
     {
         DeleteProcThreadAttributeList(attrs);
@@ -429,6 +599,8 @@ done:
     free(cmd);
     free(cwd);
     free(env);
+    free((void *)merged);
+    free((void *)parent);
     if (!started)
         dino__process_close_parent_ends(pipes);
     return started ? 0 : dino__fail(reason);
@@ -445,11 +617,6 @@ int dino__process_spawn_shell(dino_process_t *process, const char *command,
 {
     return spawn(process, NULL, command, opts, pipes);
 }
-
-// The code dino_process_kill gives TerminateProcess: the one Windows uses
-// itself for a process ended from outside, so that it can't be mistaken for
-// an exit(137) of the program's own.
-#define KILLED_BY_DINO 0x40010004 // DBG_TERMINATE_PROCESS
 
 // How a process ended, in the terms POSIX uses: a crash is the signal that
 // would have ended it there. NTSTATUS values with both severity bits set are
@@ -503,6 +670,7 @@ int dino_process_wait(dino_process_t process, dino_process_status_t *status)
     DWORD  code;
     if (WaitForSingleObject(h, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(h, &code))
         return dino__fail_os();
+    group_forget(h);
     CloseHandle(h);
     if (status)
         *status = decode_exit(code);
@@ -527,7 +695,31 @@ int dino_process_detach(dino_process_t process)
 {
     if (process == DINO_INVALID_PROCESS)
         return dino__fail(DINO_EINVAL);
+    group_forget((HANDLE)process);
     return CloseHandle((HANDLE)process) ? 0 : dino__fail_os();
+}
+
+int dino_process_terminate(dino_process_t process)
+{
+    if (process == DINO_INVALID_PROCESS)
+        return dino__fail(DINO_EINVAL);
+    struct group g;
+    if (!group_find((HANDLE)process, &g) || !g.on_console)
+        return dino__fail(DINO_ENOTSUP);
+    if (WaitForSingleObject((HANDLE)process, 0) == WAIT_OBJECT_0)
+        return 0;
+    // A process group's ID is its first process's ID.
+    return GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, GetProcessId((HANDLE)process))
+        ? 0
+        : dino__fail_os();
+}
+
+int dino_process_kill_tree(dino_process_t process)
+{
+    struct group g;
+    if (process == DINO_INVALID_PROCESS || !group_find((HANDLE)process, &g))
+        return dino__fail(DINO_EINVAL);
+    return TerminateJobObject(g.job, KILLED_BY_DINO) ? 0 : dino__fail_os();
 }
 
 uint64_t dino_process_id(dino_process_t process)

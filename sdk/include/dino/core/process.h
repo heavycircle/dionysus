@@ -53,6 +53,13 @@ typedef enum
     DINO_STDIO_PIPE_END,
     /** stderr only: wherever stdout goes, as 2>&1 does. Since 1.0. */
     DINO_STDIO_STDOUT,
+    /** The file at the options' stdin_path, stdout_path or stderr_path (UTF-8):
+     *  read for stdin; created, or emptied if it exists, for stdout and stderr.
+     *  Since 1.2. */
+    DINO_STDIO_FILE,
+    /** stdout and stderr only: the file at the path, created if it doesn't
+     *  exist, with every write added at its end, as >> does. Since 1.2. */
+    DINO_STDIO_FILE_APPEND,
 } dino_stdio_t;
 
 /** Options for dino_process_spawn; zero-initialize and set what you need. */
@@ -70,6 +77,26 @@ typedef struct
     dino_stdio_t       stdin_mode, stdout_mode, stderr_mode;
     /** The pipe ends for streams set to DINO_STDIO_PIPE_END. Since 1.0. */
     dino_pipe_t stdin_pipe, stdout_pipe, stderr_pipe;
+    /**
+     * Nonzero: the child and everything it starts form a group of their own,
+     * which dino_process_terminate asks to stop and dino_process_kill_tree
+     * ends as one. A process group on POSIX; a new process group and a job
+     * object on Windows. The terminal's Ctrl-C no longer reaches the group,
+     * and on POSIX a child in it that reads the terminal is stopped (SIGTTIN):
+     * give it DINO_STDIO_NULL or a pipe for stdin. Since 1.2.
+     */
+    int new_group;
+    /** The files for streams set to DINO_STDIO_FILE or DINO_STDIO_FILE_APPEND.
+     *  Since 1.2. */
+    const char *stdin_path, *stdout_path, *stderr_path;
+    /**
+     * Changes to the environment the child gets (env, or a copy of the
+     * parent's when env is NULL), ending with NULL: "NAME=value" sets a
+     * variable, a bare "NAME" removes it, and a later entry for a name wins.
+     * Names match case-insensitively on Windows, as Windows matches them. An
+     * empty entry fails the spawn with DINO_EINVAL. Since 1.2.
+     */
+    const char *const *env_add;
 } dino_process_spawn_opts_t;
 
 /**
@@ -135,7 +162,9 @@ typedef struct
  *         cwd isn't there, DINO_EACCES when it can't be executed, DINO_EINVAL
  *         for bad arguments, a stdio mode outside dino_stdio_t, DINO_STDIO_STDOUT
  *         for stdin or stdout, or a DINO_STDIO_PIPE_END end that isn't marked
- *         for a child or goes the wrong way.
+ *         for a child or goes the wrong way, a DINO_STDIO_FILE stream without
+ *         a path, or DINO_STDIO_FILE_APPEND for stdin. A file that can't be
+ *         opened fails as the open would: DINO_ENOENT, DINO_EACCES, ...
  */
 int dino_process_spawn(dino_process_t *process, const char *const argv[],
     const dino_process_spawn_opts_t *opts, dino_process_pipes_t *pipes);
@@ -178,7 +207,8 @@ int dino_process_wait(dino_process_t process, dino_process_status_t *status);
  *
  * Only this one process ends. What it started keeps running: the programs a
  * shell script runs, and for a Windows .bat or .cmd file, where the process
- * is the cmd.exe that runs it, everything the script started.
+ * is the cmd.exe that runs it, everything the script started. To end those
+ * too, spawn with new_group and use dino_process_kill_tree.
  *
  * Not from another thread while one is in dino_process_wait on the same
  * handle: the wait may end it first, and the kill then reaches whatever
@@ -189,6 +219,41 @@ int dino_process_wait(dino_process_t process, dino_process_status_t *status);
  * @return 0 on success (including when it had already exited), -1 on error.
  */
 int dino_process_kill(dino_process_t process);
+
+/**
+ * Ask a process to stop, so it can clean up: SIGTERM on POSIX, and on Windows
+ * CTRL_BREAK_EVENT, which only a child spawned with new_group can be sent. For
+ * a child spawned with new_group, every process in its group is asked. Since
+ * 1.2.
+ *
+ * The child may take its time or ignore the request: wait with
+ * dino_process_wait_timeout, then dino_process_kill or dino_process_kill_tree.
+ * See docs/sdk/event.md for a child that wants to react. One that doesn't
+ * react ends at once: on Windows as a Ctrl-C would end it (status.signal is
+ * SIGINT), on POSIX by SIGTERM.
+ *
+ * @param  process  Handle from dino_process_spawn, not yet waited for.
+ * @return 0 on success (including when it had already exited), -1 on error:
+ *         DINO_ENOTSUP on Windows for a child spawned without new_group, or
+ *         when this process has no console to send the event through (a GUI
+ *         program, a service).
+ */
+int dino_process_terminate(dino_process_t process);
+
+/**
+ * End a process spawned with new_group and everything it started, at once,
+ * as dino_process_kill ends one process: SIGKILL to its process group on
+ * POSIX, TerminateJobObject on Windows. Still wait for it afterwards. Since 1.2.
+ *
+ * On POSIX a descendant that left the group (setsid or setpgid, as daemons
+ * do) keeps running. On Windows none can leave the job.
+ *
+ * @param  process  Handle from dino_process_spawn with new_group, not yet
+ *                  waited for.
+ * @return 0 on success (including when they had already exited), -1 on error:
+ *         DINO_EINVAL for a process spawned without new_group.
+ */
+int dino_process_kill_tree(dino_process_t process);
 
 /**
  * Let a process run on without waiting for it: start and forget. The handle
@@ -249,6 +314,8 @@ typedef struct
      *  truncated is set in the result. Without a limit a child that writes
      *  without end (`yes`) grows the parent until memory runs out. */
     size_t max_output;
+    /** As in dino_process_spawn_opts_t. Since 1.2. */
+    const char *const *env_add;
 } dino_process_run_opts_t;
 
 /** What dino_process_run collected; release with dino_process_result_free. */

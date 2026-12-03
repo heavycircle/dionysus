@@ -5,15 +5,21 @@ almost everything here: a removed or renamed name fails to build, and the error 
 
 ## To 1.2
 
-1.2 keeps everything 1.0 and 1.1 had.
+1.2 keeps everything 1.0 and 1.1 had. A few changes can need a code update; the rest is new.
+
+### Changes
+
+- **`dino_stdio_t` has two new values,** `DINO_STDIO_FILE` and `DINO_STDIO_FILE_APPEND`. A `switch` over it without a `default:` gets a `-Wswitch` warning (part of `-Wall`) for each; add their cases or a `default:`.
+- **A project's own `fsync` on Windows:** one defined as a macro (`#define fsync _commit`) keeps working. One defined as a function with a different signature gets a conflicting-types error: remove it, or set `DINO_NO_LIBC_SHIMS` before `project()`.
+
+`dino_process_spawn_opts_t` has new fields (`new_group`, `stdin_path`, `stdout_path`, `stderr_path`, `env_add`), and `dino_process_run_opts_t` has `env_add`; code that zero-initializes them, as the header asks, needs nothing.
 
 ### New
 
-| Area  | Added                                                                                       |
-| ----- | ------------------------------------------------------------------------------------------- |
-| Files | `fsync` on Windows, where MinGW lacks it, with Linux's errors ([fs](fs.md#writing-to-disk)) |
-
-A project that defines `fsync` itself on Windows as a macro (`#define fsync _commit`) keeps working. One that defines it as a function with a different signature gets a conflicting-types error: remove it, or set `DINO_NO_LIBC_SHIMS` before `project()`.
+| Area      | Added                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Files     | `fsync` on Windows, where MinGW lacks it, with Linux's errors ([fs](fs.md#writing-to-disk))                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Processes | `new_group` in the spawn options, `dino_process_terminate` to ask a child to stop, and `dino_process_kill_tree` to end it and everything it started ([processes](process.md#stopping-a-child-and-what-it-started)); `DINO_STDIO_FILE` and `DINO_STDIO_FILE_APPEND` for a file as a child's stdin, stdout or stderr ([processes](process.md#talking-to-a-running-program-dino_process_spawn)); `env_add` to change a few variables of the child's environment, in the spawn and run options ([processes](process.md#talking-to-a-running-program-dino_process_spawn)) |
 
 ## To 1.0
 

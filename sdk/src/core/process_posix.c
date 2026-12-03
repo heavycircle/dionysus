@@ -105,8 +105,17 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     dino_stdio_t modes[3];
     dino_pipe_t  given[3];
     if (!argv || !argv[0] || !dino__process_modes(opts, modes, given)
-        || !dino__process_valid_env(opts ? opts->env : NULL))
+        || !dino__process_valid_env(opts ? opts->env : NULL)
+        || !dino__process_valid_env_add(opts ? opts->env_add : NULL))
         return dino__fail(DINO_EINVAL);
+    const char **merged = NULL;
+    if (opts && opts->env_add)
+    {
+        const char *const *base = opts->env ? opts->env : (const char *const *)environ;
+        merged                  = dino__process_merge_env(base, opts->env_add, 0);
+        if (!merged)
+            return dino__fail(DINO_ENOMEM);
+    }
 
     dino_pipe_t child[3] = { DINO_INVALID_PIPE, DINO_INVALID_PIPE, DINO_INVALID_PIPE };
     // A caller's pipe end on fd 0-2 (its own stdio was closed) would be
@@ -162,6 +171,15 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
             }
             rc = posix_spawn_file_actions_adddup2(&actions, source, fd);
         }
+        else if (modes[fd] == DINO_STDIO_FILE || modes[fd] == DINO_STDIO_FILE_APPEND)
+        {
+            // Opened in the child; posix_spawn reports a failure as the open's.
+            int flags = fd == 0                       ? O_RDONLY
+                : modes[fd] == DINO_STDIO_FILE_APPEND ? O_WRONLY | O_CREAT | O_APPEND
+                                                      : O_WRONLY | O_CREAT | O_TRUNC;
+            rc        = posix_spawn_file_actions_addopen(
+                &actions, fd, dino__process_path(opts, fd), flags, 0666);
+        }
         else if (modes[fd] == DINO_STDIO_STDOUT)
         {
             // After stdout's own redirection, so it follows wherever that went.
@@ -187,11 +205,15 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     sigemptyset(&none);
     sigemptyset(&pipe_only);
     sigaddset(&pipe_only, SIGPIPE);
+    short spawn_flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+    // Process group 0: the child's own pid, so it leads the group.
+    if (opts && opts->new_group)
+        spawn_flags |= POSIX_SPAWN_SETPGROUP;
     rc = posix_spawnattr_setsigmask(&attr, &none);
     if (rc == 0)
         rc = posix_spawnattr_setsigdefault(&attr, &pipe_only);
     if (rc == 0)
-        rc = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+        rc = posix_spawnattr_setflags(&attr, spawn_flags);
     if (rc != 0)
         goto failed;
 
@@ -202,7 +224,9 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     // posix_spawnp takes char *const[] for history's sake (as execv does) and
     // never writes through it.
     char *const *args = (char *const *)(uintptr_t)argv;
-    char *const *env  = opts && opts->env ? (char *const *)(uintptr_t)opts->env : environ;
+    char *const *env  = merged ? (char *const *)(uintptr_t)merged
+         : opts && opts->env   ? (char *const *)(uintptr_t)opts->env
+                               : environ;
     rc                = posix_spawnp(&pid, argv[0], &actions, &attr, args, env);
     if (rc == 0)
     {
@@ -215,6 +239,7 @@ failed:
         reason = dino__error_from_code(rc);
 
 done:
+    free((void *)merged);
     if (have_attr)
         posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
@@ -257,6 +282,36 @@ int dino_process_kill(dino_process_t process)
     if (process == DINO_INVALID_PROCESS)
         return dino__fail(DINO_EINVAL);
     return kill(TO_PID(process), SIGKILL) == 0 ? 0 : dino__fail_os();
+}
+
+// new_group made the child the leader of its own group, until it's reaped.
+static int leads_group(pid_t pid)
+{
+    return getpgid(pid) == pid;
+}
+
+// ESRCH: the group's processes have all exited, which a kill of one that
+// already exited (a zombie until it's waited for) reports as success too.
+static int signal_group(pid_t pid, int sig)
+{
+    return kill(-pid, sig) == 0 || errno == ESRCH ? 0 : dino__fail_os();
+}
+
+int dino_process_terminate(dino_process_t process)
+{
+    if (process == DINO_INVALID_PROCESS)
+        return dino__fail(DINO_EINVAL);
+    pid_t pid = TO_PID(process);
+    if (leads_group(pid))
+        return signal_group(pid, SIGTERM);
+    return kill(pid, SIGTERM) == 0 ? 0 : dino__fail_os();
+}
+
+int dino_process_kill_tree(dino_process_t process)
+{
+    if (process == DINO_INVALID_PROCESS || !leads_group(TO_PID(process)))
+        return dino__fail(DINO_EINVAL);
+    return signal_group(TO_PID(process), SIGKILL);
 }
 
 // One small thread per detached child, ending when the child does: no state
