@@ -4,13 +4,16 @@ A dino project is an ordinary CMake project. `dino` adds the SDK and a few funct
 project it builds, through CMake's `CMAKE_PROJECT_INCLUDE` hook, so a `CMakeLists.txt` never needs
 to know where the SDK is:
 
-| Provided                                            | What it is                                                                                           |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `dino_executable(name sources...)`                  | `add_executable()` plus linking `dino_util` (and with it `dino_core`)                                |
-| `dino_test(name sources... [LIBRARIES targets...])` | a test executable with utest.h and the leak check, registered with CTest (see [Testing](testing.md)) |
-| `dino_core`                                         | the portability layer: sockets, threads, processes, pipes, the event loop, ...                       |
-| `dino_util`                                         | extras built on it, such as logging                                                                  |
-| `DINO_SDK_VERSION`                                  | the SDK's version, for example `0.6.0`                                                               |
+| Provided                                                 | What it is                                                                                                                                   |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dino_executable(name sources...)`                       | `add_executable()` plus linking `dino_util` (and with it `dino_core`)                                                                        |
+| `dino_test(name sources... [LIBRARIES targets...])`      | a test executable with utest.h and the leak check, registered with CTest (see [Testing](testing.md))                                         |
+| `dino_tests([globs...] [LIBRARIES ...] [SOURCES ...])`   | one `dino_test()` per `tests/test_*.c`, from SDK 1.3 (see [Testing](testing.md))                                                             |
+| `dino_library(name ...)`, `dino_third_party(targets...)` | a library with the usual conventions, and upstream code built as is, from SDK 1.3 (see [Organization libraries](libraries.md#cmake-helpers)) |
+| `dino_require_sdk(version)`, `DINO_TOP_LEVEL`            | stop on an older SDK, and whether this is the project being built, from SDK 1.3 (see [Organization libraries](libraries.md#cmake-helpers))   |
+| `dino_core`                                              | the portability layer: sockets, threads, processes, pipes, the event loop, ...                                                               |
+| `dino_util`                                              | extras built on it, such as logging                                                                                                          |
+| `DINO_SDK_VERSION`                                       | the SDK's version, for example `0.6.0`                                                                                                       |
 
 Everything else is plain CMake, so any CMake guide applies. This page covers what most projects
 need.
@@ -92,7 +95,7 @@ Everything links statically (on Windows, all but the system's C runtime DLL), so
 
 - **Your own code or vendored third-party code** in the repository: `add_library()` or
   `add_subdirectory()`, as above. Silence warnings in code you don't own with
-  `target_compile_options(vendored PRIVATE -w)`.
+  `dino_third_party(vendored)`.
 
 - **Libraries shared across many projects:** register them once in `DINO_LIBRARY_PATH`, and every
   project links them by name. See [Organization libraries](libraries.md).
