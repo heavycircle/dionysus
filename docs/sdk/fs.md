@@ -99,6 +99,34 @@ if (!f || flock(fileno(f), LOCK_EX | LOCK_NB) != 0)
 - **Changing** a shared lock to an exclusive one releases it first, on both platforms, so another process can get in between.
 - **Opting out:** `DINO_NO_LIBC_SHIMS` before `project()` leaves the SDK's `flock` out.
 
+## Memory-mapped files
+
+`mmap` from `<sys/mman.h>` maps a file into memory, to read or change it in place. MinGW has no `<sys/mman.h>`, so the SDK provides it on Windows (from 1.3), with `mmap`, `munmap` and `msync` over `CreateFileMapping` and `MapViewOfFile`.
+
+```c
+#include <stdio.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+
+FILE       *f = fopen("data.bin", "rb");
+struct stat st;
+if (!f || fstat(fileno(f), &st) != 0 || st.st_size == 0)
+    return 1;
+const char *data = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fileno(f), 0);
+fclose(f); // the mapping stays
+if (data == MAP_FAILED)
+    return 1;
+/* ... read data[0] to data[st.st_size - 1] ... */
+munmap((void *)data, (size_t)st.st_size);
+```
+
+- **What works everywhere:** `MAP_SHARED` (changes reach the file) and `MAP_PRIVATE` (changes stay in the process) on files, `MAP_ANONYMOUS` for zeroed memory, `PROT_READ`, `PROT_WRITE`, `PROT_EXEC` and `PROT_NONE`. The offset is a multiple of the page size, `sysconf(_SC_PAGESIZE)`, on both. Windows' own views start at multiples of 64 KiB, and the SDK hides that.
+- **Within the file:** on Windows a mapping can't reach past the end of the file, and fails with `ENXIO`. Linux maps it and faults on access there. Map at most the file's size, and grow the file first (`ftruncate`, or writing to it) to map more.
+- **`munmap`** takes the address `mmap` returned. On Windows it releases the whole mapping whatever the length; Linux can release part of one. `MAP_FIXED` fails with `EINVAL` on Windows.
+- **`msync(addr, len, MS_SYNC)`** writes the changed pages to the file. For them to reach the disk on Windows as well, also call `fsync` on the file.
+- **While it's mapped,** Windows can't delete the file or make it shorter. Unmap it first.
+- **Opting out:** `DINO_NO_LIBC_SHIMS` before `project()` leaves the SDK's `mmap`, `munmap` and `msync` out.
+
 ## Creating directories
 
 Use POSIX's `mkdir(path, mode)` from `<sys/stat.h>`. On Windows MinGW's `mkdir` takes the path alone, since Windows has no permission bits, so `mkdir(path, 0755)` wouldn't compile there: the SDK defines the two-argument form, which takes UTF-8 paths, ignores `mode`, and sets `errno` as Linux would (`EEXIST`, `ENOENT`, `ENOTDIR`, ...). MinGW's own one-argument `mkdir(path)` keeps working too. Since 1.0.
