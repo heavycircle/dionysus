@@ -69,6 +69,7 @@ int main(void)
 - **Size on Windows:** winpthreads adds about 8–10 KB to a Windows program that uses pthreads. The SDK's own code uses the Win32 API directly, so a program that never calls pthreads doesn't carry it.
 - **Stack size:** a thread's default stack is 128 KiB with musl and 16 MiB on Windows, so deep recursion that works on Windows can overflow on Linux. Set it with `pthread_attr_setstacksize`, or keep large buffers on the heap.
 - **Thread-local storage:** `_Thread_local` works on every target.
+- **Read/write locks and semaphores:** `pthread_rwlock_*` and `sem_*` (`semaphore.h`) work on every target too. The SDK has no wrapper for them, nor for thread names or the ID of another thread.
 - **C11 `<threads.h>`** exists on Linux only; MinGW has none. Use pthreads.
 
 See also: [`examples/thread_example`](../../examples/thread_example/main.c), [`examples/mutex_example`](../../examples/mutex_example/main.c).
