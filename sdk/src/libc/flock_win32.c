@@ -27,12 +27,10 @@ int flock(int fd, int operation)
         return -1;
     }
     // Windows locks stack, so drop the one held before taking another. Linux
-    // doesn't promise an atomic change from shared to exclusive either.
-    if (!UnlockFileEx(h, 0, 1, 0, &ov) && GetLastError() != ERROR_NOT_LOCKED)
-    {
-        errno = dino__libc_errno();
-        return -1;
-    }
+    // doesn't promise an atomic change from shared to exclusive either. Its
+    // failure means nothing was held (wine 10 says ERROR_LOCK_VIOLATION there,
+    // not ERROR_NOT_LOCKED), and LOCK_UN of an unlocked file succeeds on Linux.
+    UnlockFileEx(h, 0, 1, 0, &ov);
     if (kind == LOCK_UN)
         return 0;
     DWORD flags = (kind == LOCK_EX ? LOCKFILE_EXCLUSIVE_LOCK : 0)

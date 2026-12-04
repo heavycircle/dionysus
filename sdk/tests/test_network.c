@@ -325,6 +325,12 @@ UTEST(network, unix_socket_echoes_through_an_event_loop)
     remove(addr.sun_path);
 
     dino_socket_t listener = dino_socket_create(AF_UNIX, SOCK_STREAM, 0);
+#ifdef _WIN32
+    // wine 10 has no AF_UNIX; Windows has had it since 10 1803.
+    int wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
+    if (listener == DINO_INVALID_SOCKET && wine)
+        UTEST_SKIP("this wine has no AF_UNIX sockets");
+#endif
     ASSERT_NE(DINO_INVALID_SOCKET, listener);
     ASSERT_EQ(0, bind(listener, (struct sockaddr *)&addr, sizeof(addr)));
     ASSERT_EQ(0, listen(listener, 1));
