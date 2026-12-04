@@ -10,11 +10,14 @@
 #include <netdb.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/un.h>
 #include <utest.h>
 
 #include <dino/core/error.h>
+#include <dino/core/event.h>
 #include <dino/core/network.h>
 #include <dino/core/time.h>
 #include <dino/util/network.h>
@@ -395,6 +398,51 @@ UTEST(network, multicast_join_and_receive_over_loopback)
     EXPECT_STREQ("hello", buf);
     dino_socket_close(tx);
     dino_socket_close(rx);
+}
+
+// Windows 10 1803 and later have AF_UNIX stream sockets; the SDK provides
+// <sys/un.h> there. The socket's path is a file, removed like one.
+UTEST(network, unix_socket_echoes_through_an_event_loop)
+{
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sun_family = AF_UNIX;
+    snprintf(addr.sun_path, sizeof(addr.sun_path), "test_network.sock");
+    remove(addr.sun_path);
+
+    dino_socket_t listener = dino_socket_create(AF_UNIX, SOCK_STREAM, 0);
+#ifdef _WIN32
+    // wine 10 has no AF_UNIX; Windows has had it since 10 1803.
+    int wine = GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version") != NULL;
+    if (listener == DINO_INVALID_SOCKET && wine)
+        UTEST_SKIP("this wine has no AF_UNIX sockets");
+#endif
+    ASSERT_NE(DINO_INVALID_SOCKET, listener);
+    ASSERT_EQ(0, bind(listener, (struct sockaddr *)&addr, sizeof(addr)));
+    ASSERT_EQ(0, listen(listener, 1));
+    dino_socket_t client = dino_socket_create(AF_UNIX, SOCK_STREAM, 0);
+    ASSERT_NE(DINO_INVALID_SOCKET, client);
+    ASSERT_EQ(0, dino_socket_connect(client, (struct sockaddr *)&addr, sizeof(addr)));
+    dino_socket_t server = dino_socket_accept(listener, NULL, NULL);
+    ASSERT_NE(DINO_INVALID_SOCKET, server);
+
+    dino_event_loop_t loop = dino_event_loop_create();
+    ASSERT_TRUE(loop != DINO_INVALID_EVENT_LOOP);
+    ASSERT_EQ(0, dino_event_add_socket(loop, server, DINO_EVENT_READ, NULL));
+    EXPECT_EQ(5, (int)dino_socket_send(client, "hello", 5, 0));
+    dino_event_t ev;
+    ASSERT_EQ(1, dino_event_wait(loop, &ev, 1, 5000));
+    EXPECT_TRUE(ev.events & DINO_EVENT_READ);
+    char buf[8] = { 0 };
+    EXPECT_EQ(5, (int)recv(server, buf, sizeof(buf), 0));
+    EXPECT_STREQ("hello", buf);
+
+    EXPECT_EQ(0, dino_event_del_socket(loop, server));
+    dino_event_loop_destroy(loop);
+    dino_socket_close(server);
+    dino_socket_close(client);
+    dino_socket_close(listener);
+    EXPECT_EQ(0, remove(addr.sun_path));
 }
 
 UTEST(network, accept_on_unlistened_socket_fails)

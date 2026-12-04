@@ -111,6 +111,7 @@ uint32_t len = (uint32_t)head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3];
 - **Include order:** the socket headers include Winsock 2. On Windows, include them before `<windows.h>`, or define `WIN32_LEAN_AND_MEAN` first: `<windows.h>` alone brings in Winsock 1, which conflicts.
 - **IPv4 and IPv6 are separate.** An IPv6 socket is v6-only on every platform (Linux and Windows default differently). For one dual-stack listener on `"::"`, clear `IPV6_V6ONLY` with `setsockopt` before `bind`.
 - **Datagrams:** receive them with `dino_socket_recvfrom`. A plain `recv` of a datagram larger than the buffer fails on Windows. A client that went away doesn't break a UDP server: Windows would report the ICMP "port unreachable" from the next receive, and `dino_socket_create` turns that off.
+- **Local sockets:** `AF_UNIX` stream sockets work on Windows 10 1803 and later too; see [local sockets](#local-af_unix-sockets).
 - **`poll` and `select`** work on sockets everywhere; on Windows they don't take pipes or files (see [poll and select](io.md)).
 
 ## Linger, buffer sizes and multicast
@@ -131,6 +132,30 @@ if (setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, (const char *)&join, sizeof(
 ```
 
 - **IPv6 groups** use `struct ipv6_mreq` with an interface index (`if_nametoindex`, or `0` for the default), and `IPV6_JOIN_GROUP`, which Linux also calls `IPV6_ADD_MEMBERSHIP`. Use `IPV6_JOIN_GROUP`, the name both have.
+
+## Local (`AF_UNIX`) sockets
+
+A socket with a file path for an address, for a control socket that opens no TCP port. Windows 10 version 1803 and later have them too, and the SDK provides `<sys/un.h>` there from 1.2:
+
+```c
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+
+struct sockaddr_un addr;
+memset(&addr, 0, sizeof(addr));
+addr.sun_family = AF_UNIX;
+snprintf(addr.sun_path, sizeof(addr.sun_path), "app.sock");
+remove(addr.sun_path); // left over from a run that didn't clean up
+dino_socket_t s = dino_socket_create(AF_UNIX, SOCK_STREAM, 0);
+if (s == DINO_INVALID_SOCKET || bind(s, (struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(s, 8) != 0)
+    perror("listen failed");
+```
+
+- **What works everywhere:** stream sockets (`SOCK_STREAM`) with a path, through `dino_socket_*`, `poll` and the [event loop](event.md). Remove the path with `remove` once done: `bind` fails while it exists.
+- **Linux only:** datagram sockets, the abstract namespace (a `sun_path` that starts with `\0`), passing descriptors (`SCM_RIGHTS`), and `socketpair`.
+- **Paths** are at most 107 bytes, and are files: who may connect follows the permissions of the file on Linux, and of its directory on Windows.
 
 ## Pitfalls
 

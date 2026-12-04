@@ -61,14 +61,18 @@ if(WIN32)
     # Winsock started before main() in programs that include a socket header.
     target_sources(dino_core PRIVATE src/core/winsock_auto_win32.c)
     add_library(dino_libc STATIC
+        src/libc/flock_win32.c
         src/libc/fsync_win32.c
         src/libc/getentropy_win32.c
+        src/libc/getline_win32.c
         src/libc/ioctl_win32.c
+        src/libc/memmem_win32.c
         src/libc/mkdir_win32.c
         src/libc/poll_win32.c
         src/libc/remove_win32.c
         src/libc/rename_win32.c
         src/libc/setenv_win32.c
+        src/libc/strsep_win32.c
         src/libc/sysconf_win32.c
         src/libc/timegm_win32.c)
     target_link_libraries(dino_libc PRIVATE advapi32 ws2_32)
