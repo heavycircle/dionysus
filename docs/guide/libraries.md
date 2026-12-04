@@ -93,16 +93,9 @@ acme_log/
 cmake_minimum_required(VERSION 3.20)
 project(AcmeLog C)
 
-if(DINO_SDK_VERSION VERSION_LESS 0.6)
-    message(FATAL_ERROR "acme_log needs the dino SDK 0.6 or newer (found ${DINO_SDK_VERSION})")
-endif()
-
-add_library(acme_log STATIC src/log.c)
-add_library(acme::log ALIAS acme_log)
-target_include_directories(acme_log PUBLIC include)
-target_link_libraries(acme_log PUBLIC dino_util)
-
-dino_test(test_log tests/test_log.c LIBRARIES acme::log)
+dino_require_sdk(1.3)
+dino_library(acme_log ALIAS acme::log SOURCES src/log.c LINK PUBLIC dino_util)
+dino_tests(LIBRARIES acme::log)
 ```
 
 Rules and recommendations:
@@ -123,11 +116,25 @@ Rules and recommendations:
 - **Keep settings on targets.** Use `target_compile_options` and `target_compile_definitions`, not
   `CMAKE_C_FLAGS` or `add_compile_options`. Optimization, stripping and the target triple come from
   dino's toolchain already, the same as for the SDK.
-- **Check the SDK version** with `DINO_SDK_VERSION` (for example `0.6.0`) if you rely on newer APIs.
+- **Check the SDK version** with `dino_require_sdk()` if you rely on newer APIs. A library that must still configure with SDKs older than 1.3, which lack the function, compares `DINO_SDK_VERSION` itself: `if(DINO_SDK_VERSION VERSION_LESS 1.2)` and `message(FATAL_ERROR ...)`.
 - **Depend on other registered libraries by name.** `target_link_libraries(acme_proto PUBLIC acme::log)` works whatever order the entries are in, as long as both are registered.
-- **Give `dino_test()` the libraries to link.** `dino_test(test_log tests/test_log.c LIBRARIES acme::log)` defines the test only when the library is the project being tested; in a project that uses the library it creates nothing. Without `LIBRARIES` the test target is created there too, so that your own `target_link_libraries(test_log ...)` has something to work on, and its name is then taken in every project: two libraries, or a library and a project, can't both have a `test_main`.
-- **Guard everything else that is only for the library itself.** Calls that need the test to exist, such as `set_tests_properties(test_log PROPERTIES TIMEOUT 300)`, and tools or examples you don't want in other projects, go inside `if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)` (or `if(PROJECT_IS_TOP_LEVEL)`, from CMake 3.21).
+- **Give the tests the libraries to link.** `dino_tests(LIBRARIES acme::log)`, or `dino_test(test_log tests/test_log.c LIBRARIES acme::log)`, defines the tests only when the library is the project being tested; in a project that uses the library it creates nothing. Without `LIBRARIES` the test target is created there too, so that your own `target_link_libraries(test_log ...)` has something to work on, and its name is then taken in every project: two libraries, or a library and a project, can't both have a `test_main`.
+- **Guard everything else that is only for the library itself.** Calls that need the test to exist, such as `set_tests_properties(test_log PROPERTIES TIMEOUT 300)`, and tools or examples you don't want in other projects, go inside `if(DINO_TOP_LEVEL)`.
 - **Tests and tools are yours alone.** Nothing in a library builds unless something links it, and executables defined in a library never show up in a consuming project's `dino run`. Tests registered with plain `add_test()`, as third-party code does, are disabled in the projects that use the library: `dino test` lists them as `Disabled` and doesn't run them.
+
+## CMake helpers
+
+From SDK 1.3, these functions write the usual library `CMakeLists.txt` for you. Each one is plain CMake underneath, so you can mix them with `add_library()` and `target_*` calls.
+
+- **`dino_library(name [STATIC|INTERFACE] [ALIAS ns::name] [SOURCES files...] [INCLUDE dirs...] [LINK PUBLIC|PRIVATE|INTERFACE targets...])`** calls `add_library()` and follows the rules above:
+  - The library is `STATIC` unless you say `INTERFACE`, for a library that is only headers (with no `SOURCES`). It refuses `SHARED`.
+  - `ALIAS` adds the namespaced name for projects to link. There is no default.
+  - `INCLUDE` folders become public headers. Without it, `include/` is used when it exists. A bare `INCLUDE` turns that off.
+  - `LINK` goes to `target_link_libraries()` as written. The SDK isn't linked for you: write `LINK PUBLIC dino_util` when your headers include SDK headers, `PRIVATE` otherwise.
+- **`dino_tests([globs...] [LIBRARIES targets...] [SOURCES files...])`** turns every `tests/test_*.c` into a test (see [Testing](testing.md#writing-tests)). With `LIBRARIES`, a library's tests exist only when the library itself is the project being tested.
+- **`dino_third_party(targets...)`** is for upstream code built as is. It adds `-w` to each target, so upstream warnings don't fail `-Werror` builds. It also marks each target's include folders as system ones in the projects that link it, so its headers don't warn there either. Call it after the include folders are set.
+- **`dino_require_sdk(version [name])`** stops the configure with `<name> needs the dino SDK <version> or newer (found ...)`. `name` defaults to the project's name. An SDK older than 1.3 doesn't have the function at all and stops with `Unknown CMake command "dino_require_sdk"` instead, so a library that must still work there should compare `DINO_SDK_VERSION` itself.
+- **`DINO_TOP_LEVEL`** is `ON` in the project being built and `OFF` while a library from `DINO_LIBRARY_PATH` is being added. Put the parts that are only for the library itself inside `if(DINO_TOP_LEVEL)`. It works on CMake 3.20, unlike `PROJECT_IS_TOP_LEVEL`, which needs 3.21.
 
 ## Testing a library
 
@@ -171,16 +178,9 @@ acme-dino/
 cmake_minimum_required(VERSION 3.20)
 project(AcmeProto C)
 
-add_library(acme_proto STATIC src/frame.c src/client.c)
-add_library(acme::proto ALIAS acme_proto)
-target_include_directories(acme_proto PUBLIC include)
-target_link_libraries(acme_proto PUBLIC acme::log dino_core)
-
-file(GLOB TESTS CONFIGURE_DEPENDS tests/test_*.c)
-foreach(test ${TESTS})
-    get_filename_component(test_name ${test} NAME_WE)
-    dino_test(${test_name} ${test} LIBRARIES acme::proto)
-endforeach()
+dino_library(acme_proto ALIAS acme::proto SOURCES src/frame.c src/client.c
+    LINK PUBLIC acme::log dino_core)
+dino_tests(LIBRARIES acme::proto)
 ```
 
 Every developer registers both once, in their shell profile:
@@ -217,12 +217,11 @@ cjson/
 cmake_minimum_required(VERSION 3.20)
 project(cJSON C)
 
-add_library(cjson STATIC cJSON.c)
-add_library(cjson::cjson ALIAS cjson)
 # The headers sit under cjson/, so projects write #include <cjson/cJSON.h>.
-target_include_directories(cjson PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# Third-party code: upstream warnings shouldn't fail builds that use CFLAGS=-Werror.
-target_compile_options(cjson PRIVATE -w)
+dino_library(cjson ALIAS cjson::cjson SOURCES cJSON.c INCLUDE ${CMAKE_CURRENT_SOURCE_DIR})
+# Upstream warnings don't fail builds that use CFLAGS=-Werror, here or in the
+# projects that include its headers.
+dino_third_party(cjson)
 ```
 
 ```sh

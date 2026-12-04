@@ -11,8 +11,4 @@ dino_executable(kv_app src/main.c)
 target_link_libraries(kv_app PRIVATE kv)
 
 # Every tests/test_*.c is a test executable (utest.h); `dino test` runs them.
-file(GLOB TESTS CONFIGURE_DEPENDS tests/test_*.c)
-foreach(test ${TESTS})
-    get_filename_component(test_name ${test} NAME_WE)
-    dino_test(${test_name} ${test} LIBRARIES kv)
-endforeach()
+dino_tests(LIBRARIES kv)

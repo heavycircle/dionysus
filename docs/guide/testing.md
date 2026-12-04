@@ -18,16 +18,16 @@ provides. On Linux targets, every test also fails if it leaks memory.
 The `dino init` template turns every `tests/test_*.c` into a test executable:
 
 ```cmake
-file(GLOB TESTS CONFIGURE_DEPENDS tests/test_*.c)
-foreach(test ${TESTS})
-    get_filename_component(test_name ${test} NAME_WE)
-    dino_test(${test_name} ${test})
-endforeach()
+dino_tests()
 ```
 
-When the code under test is a library of the project's own, link it with `LIBRARIES`: `dino_test(${test_name} ${test} LIBRARIES core)`.
+`dino_tests([globs...] [LIBRARIES targets...] [SOURCES files...])` (SDK 1.3) makes one `dino_test()` per matching file, named after it (`tests/test_kv.c` becomes `test_kv`):
 
-`dino_test(name sources... [LIBRARIES targets...])` is `add_executable()` plus the test framework, and links the listed targets. For anything else, the name is an ordinary CMake target.
+- **Globs** replace the default `tests/test_*.c`, for C++ tests or another folder: `dino_tests(tests/test_*.c tests/test_*.cc)`. Matching nothing isn't an error.
+- **`LIBRARIES`** links the code under test, such as a library of the project's own: `dino_tests(LIBRARIES core)`.
+- **`SOURCES`** adds shared helpers, such as fixtures or fakes, to every test.
+
+`dino_test(name sources... [LIBRARIES targets...])` defines one test: `add_executable()` plus the test framework, linking the listed targets. For anything else, the name is an ordinary CMake target.
 
 A test file is a set of `UTEST` cases followed by `UTEST_MAIN()`:
 

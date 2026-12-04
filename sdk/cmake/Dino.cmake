@@ -153,6 +153,110 @@ function(dino_test name)
     endif()
 endfunction()
 
+# One dino_test() per file matching the globs (tests/test_*.c by default),
+# named after the file. SOURCES (shared helpers) go into every test; LIBRARIES
+# is passed on as written. Matching nothing is fine: a new project has no tests.
+#
+#   dino_tests([<glob>...] [LIBRARIES <targets>...] [SOURCES <files>...])
+function(dino_tests)
+    cmake_parse_arguments(PARSE_ARGV 0 arg "" "" "LIBRARIES;SOURCES")
+    set(globs ${arg_UNPARSED_ARGUMENTS})
+    if(NOT globs)
+        set(globs tests/test_*.c)
+    endif()
+    set(libraries "")
+    if("LIBRARIES" IN_LIST ARGN)
+        set(libraries LIBRARIES ${arg_LIBRARIES})
+    endif()
+    file(GLOB tests CONFIGURE_DEPENDS ${globs})
+    foreach(test IN LISTS tests)
+        get_filename_component(name "${test}" NAME_WE)
+        dino_test(${name} "${test}" ${arg_SOURCES} ${libraries})
+    endforeach()
+endfunction()
+
+# add_library() with the conventions of docs/guide/libraries.md: STATIC unless
+# INTERFACE (header-only), the namespaced ALIAS projects link, include/ as the
+# public headers when there is one, and LINK passed to target_link_libraries().
+#
+#   dino_library(<name> [STATIC|INTERFACE] [ALIAS <ns::name>] [SOURCES <files>...]
+#                [INCLUDE <dirs>...] [LINK <PUBLIC|PRIVATE|INTERFACE> <targets>...])
+function(dino_library name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "STATIC;INTERFACE;SHARED;MODULE" "ALIAS" "SOURCES;INCLUDE;LINK")
+    if(arg_SHARED OR arg_MODULE)
+        message(FATAL_ERROR "dino_library(${name}): every dino program is linked statically, "
+            "so a library is STATIC, or INTERFACE for one that is only headers.")
+    endif()
+    if(arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "dino_library(${name}): unexpected ${arg_UNPARSED_ARGUMENTS}; "
+            "list source files after SOURCES.")
+    endif()
+    if(arg_INTERFACE)
+        if(arg_STATIC OR arg_SOURCES)
+            message(FATAL_ERROR "dino_library(${name}): an INTERFACE library is only headers: "
+                "no STATIC and no SOURCES.")
+        endif()
+        add_library(${name} INTERFACE)
+        set(scope INTERFACE)
+    else()
+        add_library(${name} STATIC ${arg_SOURCES})
+        set(scope PUBLIC)
+    endif()
+    if(arg_ALIAS)
+        add_library(${arg_ALIAS} ALIAS ${name})
+    endif()
+    if(NOT "INCLUDE" IN_LIST ARGN AND IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include")
+        set(arg_INCLUDE include)
+    endif()
+    if(arg_INCLUDE)
+        target_include_directories(${name} ${scope} ${arg_INCLUDE})
+    endif()
+    if(arg_LINK)
+        target_link_libraries(${name} ${arg_LINK})
+    endif()
+endfunction()
+
+# Upstream code built as is: its warnings don't fail -Werror builds (-w), and
+# its include folders are system ones in the projects that link it, so its
+# headers' warnings don't show up there either. Call it after the targets'
+# include directories are set.
+#
+#   dino_third_party(<targets>...)
+function(dino_third_party)
+    foreach(target IN LISTS ARGN)
+        get_target_property(aliased ${target} ALIASED_TARGET)
+        if(aliased)
+            set(target ${aliased})
+        endif()
+        get_target_property(type ${target} TYPE)
+        get_target_property(imported ${target} IMPORTED)
+        if(NOT type STREQUAL "INTERFACE_LIBRARY" AND NOT imported)
+            target_compile_options(${target} PRIVATE -w)
+        endif()
+        get_target_property(dirs ${target} INTERFACE_INCLUDE_DIRECTORIES)
+        if(dirs)
+            # What target_include_directories(SYSTEM INTERFACE) records; the
+            # SYSTEM target property needs CMake 3.25.
+            set_property(TARGET ${target} APPEND PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${dirs})
+        endif()
+    endforeach()
+endfunction()
+
+# Stops the configure when the SDK is older than <version>. An SDK older than
+# 1.3 doesn't have this function either: a library that must still configure
+# there compares DINO_SDK_VERSION itself.
+#
+#   dino_require_sdk(<version> [<name>])
+function(dino_require_sdk version)
+    set(name "${PROJECT_NAME}")
+    if(ARGC GREATER 1)
+        set(name "${ARGV1}")
+    endif()
+    if(DINO_SDK_VERSION VERSION_LESS version)
+        message(FATAL_ERROR "${name} needs the dino SDK ${version} or newer (found ${DINO_SDK_VERSION})")
+    endif()
+endfunction()
+
 # A library can also register tests with add_test() itself, as most third-party
 # CMakeLists.txt do. Their executables are never built in a project that only
 # uses the library, so there they are disabled: still there for the library's
@@ -183,7 +287,12 @@ endfunction()
 # because it's being built or tested on its own, isn't added a second time:
 # neither the same directory nor another copy of it, such as the one a CI image
 # has on DINO_LIBRARY_PATH while a checkout of the library is tested.
+#
+# DINO_TOP_LEVEL tells the two apart for the code a CMakeLists.txt runs: ON in
+# the project being built, OFF in a library added here. PROJECT_IS_TOP_LEVEL
+# would do, but needs CMake 3.21.
 get_filename_component(_dino_top "${CMAKE_SOURCE_DIR}" REALPATH)
+set(DINO_TOP_LEVEL OFF)
 set(DINO__LIBRARY_DEPENDENCY ON)
 foreach(_dino_library IN LISTS DINO_LIBRARY_PATH)
     get_filename_component(_dino_library "${_dino_library}" REALPATH)
@@ -201,6 +310,7 @@ foreach(_dino_library IN LISTS DINO_LIBRARY_PATH)
     add_subdirectory("${_dino_library}" "${CMAKE_BINARY_DIR}/_dino_libs/${_dino_name}" EXCLUDE_FROM_ALL)
 endforeach()
 unset(DINO__LIBRARY_DEPENDENCY)
+set(DINO_TOP_LEVEL ON)
 unset(_dino_top)
 unset(_dino_library)
 unset(_dino_name)

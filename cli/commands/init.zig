@@ -64,11 +64,7 @@ const cmake_template =
     \\# target_link_libraries({0s} PRIVATE org::config)
     \\
     \\# Every tests/test_*.c is a test executable (utest.h); `dino test` runs them.
-    \\file(GLOB TESTS CONFIGURE_DEPENDS tests/test_*.c)
-    \\foreach(test ${{TESTS}})
-    \\    get_filename_component(test_name ${{test}} NAME_WE)
-    \\    dino_test(${{test_name}} ${{test}})
-    \\endforeach()
+    \\dino_tests()
     \\
 ;
 

@@ -6,11 +6,7 @@ cmake_minimum_required(VERSION 3.20)
 set(DINO_SDK_WERROR ON)
 project(DinoSdkTests C)
 
-file(GLOB tests CONFIGURE_DEPENDS test_*.c)
-foreach(test ${tests})
-    get_filename_component(name ${test} NAME_WE)
-    dino_test(${name} ${test})
-endforeach()
+dino_tests(test_*.c)
 
 # The version CMake reports to projects, which dino/version.h must agree with.
 target_compile_definitions(test_version PRIVATE SDK_VERSION="${DINO_SDK_VERSION}")

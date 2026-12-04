@@ -48,14 +48,10 @@ target_include_directories(hello PRIVATE src)
 # target_link_libraries(hello PRIVATE org::config)
 
 # Every tests/test_*.c is a test executable (utest.h); `dino test` runs them.
-file(GLOB TESTS CONFIGURE_DEPENDS tests/test_*.c)
-foreach(test ${TESTS})
-    get_filename_component(test_name ${test} NAME_WE)
-    dino_test(${test_name} ${test})
-endforeach()
+dino_tests()
 ```
 
-It's plain CMake. `dino_executable()` and `dino_test()` are the only dino additions, and there's no
+It's plain CMake. `dino_executable()` and `dino_tests()` are the only dino additions, and there's no
 path to the SDK anywhere: `dino` provides the SDK to every project it builds. New `.c` files under
 `src/` are picked up on the next build. [Projects](projects.md) covers growing it further.
 

@@ -3,6 +3,16 @@
 What changed in the SDK between versions, and how to update code that uses it. The compiler finds
 almost everything here: a removed or renamed name fails to build, and the error points at the line.
 
+## To 1.3
+
+1.3 keeps everything 1.2 had.
+
+### New
+
+| Area  | Added                                                                                                                                                                                                                                                |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CMake | `dino_tests()`, `dino_library()`, `dino_third_party()`, `dino_require_sdk()` and `DINO_TOP_LEVEL`, for the CMake every project and library repeated ([testing](../guide/testing.md#writing-tests), [libraries](../guide/libraries.md#cmake-helpers)) |
+
 ## To 1.2
 
 1.2 keeps everything 1.0 and 1.1 had. A few changes can need a code update; the rest is new.
