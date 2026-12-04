@@ -7,10 +7,15 @@ almost everything here: a removed or renamed name fails to build, and the error 
 
 1.3 keeps everything 1.2 had.
 
+### Changes
+
+- **A project's own `mmap`, `munmap` or `msync` on Windows,** such as a copy of mman-win32, keeps working when its declarations match POSIX's; one with a different signature gets a conflicting-types error: remove it, or set `DINO_NO_LIBC_SHIMS` before `project()`.
+
 ### New
 
 | Area  | Added                                                                                                                                                                                                                                                |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Files | `mmap`, `munmap` and `msync` from `<sys/mman.h>` on Windows, where MinGW lacks them ([fs](fs.md#memory-mapped-files)); `sysconf(_SC_PAGESIZE)` on Windows too ([libc](libc.md#use-the-c-library))                                                    |
 | CMake | `dino_tests()`, `dino_library()`, `dino_third_party()`, `dino_require_sdk()` and `DINO_TOP_LEVEL`, for the CMake every project and library repeated ([testing](../guide/testing.md#writing-tests), [libraries](../guide/libraries.md#cmake-helpers)) |
 
 ## To 1.2
