@@ -629,4 +629,122 @@ UTEST(path, a_short_buffer_gets_a_cut_path_and_the_full_length)
     EXPECT_EQ(-1, dino_path_temp(NULL, 4));
 }
 
+/* ---- dino_path_home, dino_path_config and dino_path_data ---- */
+
+#ifndef _WIN32
+extern char **environ;
+#endif
+
+// Sets var to value (NULL: unsets it) and returns what it was, to put back.
+// On Linux that's the original "NAME=value" entry: putting it back with putenv
+// leaves no copy of musl's behind for the leak check to find at exit.
+static char *swap_env(const char *var, const char *value)
+{
+    char *saved = NULL;
+#ifdef _WIN32
+    const char *old = getenv(var);
+    saved           = old ? strdup(old) : NULL;
+#else
+    size_t len = strlen(var);
+    for (char **e = environ; *e && !saved; e++)
+        if (strncmp(*e, var, len) == 0 && (*e)[len] == '=')
+            saved = *e;
+#endif
+    if (value)
+        setenv(var, value, 1);
+    else
+        unsetenv(var);
+    return saved;
+}
+
+static void restore_env(const char *var, char *saved)
+{
+#ifdef _WIN32
+    if (saved)
+        setenv(var, saved, 1);
+    else
+        unsetenv(var);
+    free(saved);
+#else
+    if (saved)
+        DINO_PLATFORM_CALL(putenv(saved));
+    else
+        unsetenv(var);
+#endif
+}
+
+#ifdef _WIN32
+#define HOME_VAR   "USERPROFILE"
+#define CONFIG_VAR "APPDATA"
+#define DATA_VAR   "LOCALAPPDATA"
+#define ROOT       "C:\\dino_user"
+#else
+#define HOME_VAR   "HOME"
+#define CONFIG_VAR "XDG_CONFIG_HOME"
+#define DATA_VAR   "XDG_DATA_HOME"
+#define ROOT       "/dino_user"
+#endif
+
+UTEST(path, home_config_and_data_follow_the_environment)
+{
+    char *home = swap_env(HOME_VAR, ROOT "/home/");
+    char *conf = swap_env(CONFIG_VAR, ROOT "/conf");
+    char *data = swap_env(DATA_VAR, ROOT "/data//");
+    char  h[256], c[256], d[256];
+    int   hl = dino_path_home(h, sizeof(h));
+    int   cl = dino_path_config(c, sizeof(c));
+    int   dl = dino_path_data(d, sizeof(d));
+    restore_env(HOME_VAR, home);
+    restore_env(CONFIG_VAR, conf);
+    restore_env(DATA_VAR, data);
+    EXPECT_STREQ(ROOT "/home", h);
+    EXPECT_EQ((int)strlen(h), hl);
+    EXPECT_STREQ(ROOT "/conf", c);
+    EXPECT_EQ((int)strlen(c), cl);
+    EXPECT_STREQ(ROOT "/data", d);
+    EXPECT_EQ((int)strlen(d), dl);
+}
+
+#ifdef _WIN32
+UTEST(path, user_dirs_fail_without_their_variable)
+{
+    char *conf = swap_env(CONFIG_VAR, NULL);
+    char  buf[64];
+    int   len = dino_path_config(buf, sizeof(buf));
+    int   err = dino_error();
+    restore_env(CONFIG_VAR, conf);
+    EXPECT_EQ(-1, len);
+    EXPECT_EQ(DINO_ENOENT, err);
+    EXPECT_STREQ("", buf);
+}
+#else
+// The XDG spec: unset, empty or relative means the default under $HOME.
+UTEST(path, xdg_defaults_live_under_home)
+{
+    char *home = swap_env("HOME", "/");
+    char *conf = swap_env("XDG_CONFIG_HOME", "relative/conf");
+    char *data = swap_env("XDG_DATA_HOME", NULL);
+    char  c[64], d[64];
+    dino_path_config(c, sizeof(c));
+    dino_path_data(d, sizeof(d));
+    restore_env("HOME", home);
+    restore_env("XDG_CONFIG_HOME", conf);
+    restore_env("XDG_DATA_HOME", data);
+    EXPECT_STREQ("/.config", c);
+    EXPECT_STREQ("/.local/share", d);
+}
+
+// A service or a container may run without HOME: the password database knows.
+UTEST(path, home_without_HOME_comes_from_the_password_database)
+{
+    char *home = swap_env("HOME", NULL);
+    char  buf[1024];
+    int   len = dino_path_home(buf, sizeof(buf));
+    restore_env("HOME", home);
+    if (len < 0)
+        UTEST_SKIP("this user has no entry in the password database");
+    EXPECT_EQ('/', buf[0]);
+}
+#endif
+
 UTEST_MAIN()

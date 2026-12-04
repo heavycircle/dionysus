@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,6 +94,65 @@ int dino_path_temp(char *buf, size_t size)
     while (len > 1 && dir[len - 1] == '/')
         len--;
     return copy_out(buf, size, dir, len);
+}
+
+// A trailing separator off, but "/" stays "/".
+static int copy_dir(char *buf, size_t size, const char *dir, const char *suffix)
+{
+    size_t len = strlen(dir);
+    while (len > 1 && dir[len - 1] == '/')
+        len--;
+    if (!*suffix)
+        return copy_out(buf, size, dir, len);
+    // "/" and ".config" make "/.config", not "//.config".
+    if (len == 1)
+        len = 0;
+    char *path = malloc(len + strlen(suffix) + 2);
+    if (!path)
+        return dino__fail(DINO_ENOMEM);
+    int n  = sprintf(path, "%.*s/%s", (int)len, dir, suffix);
+    int rc = copy_out(buf, size, path, (size_t)n);
+    free(path);
+    return rc;
+}
+
+// $HOME, else the password database: a service or a container may run
+// without HOME set.
+static int user_dir(char *buf, size_t size, const char *xdg, const char *fallback)
+{
+    // An empty string on every failure, as the SDK's out-parameters are.
+    if (buf && size)
+        buf[0] = '\0';
+    if (!buf && size)
+        return dino__fail(DINO_EINVAL);
+    // The XDG spec ignores a relative path, as it does an empty one.
+    const char *dir = xdg ? getenv(xdg) : NULL;
+    if (dir && dir[0] == '/')
+        return copy_dir(buf, size, dir, "");
+    const char *home = getenv("HOME");
+    if (home && *home)
+        return copy_dir(buf, size, home, fallback);
+    char          storage[4096];
+    struct passwd entry, *found = NULL;
+    if (getpwuid_r(getuid(), &entry, storage, sizeof(storage), &found) != 0 || !found
+        || !found->pw_dir || !*found->pw_dir)
+        return dino__fail(DINO_ENOENT);
+    return copy_dir(buf, size, found->pw_dir, fallback);
+}
+
+int dino_path_home(char *buf, size_t size)
+{
+    return user_dir(buf, size, NULL, "");
+}
+
+int dino_path_config(char *buf, size_t size)
+{
+    return user_dir(buf, size, "XDG_CONFIG_HOME", ".config");
+}
+
+int dino_path_data(char *buf, size_t size)
+{
+    return user_dir(buf, size, "XDG_DATA_HOME", ".local/share");
 }
 
 int dino_path_executable(char *buf, size_t size)

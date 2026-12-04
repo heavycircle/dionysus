@@ -51,6 +51,45 @@ int dino_path_temp(char *buf, size_t size);
 int dino_path_executable(char *buf, size_t size);
 
 /**
+ * The user's home directory: $HOME, or the user's entry in the password
+ * database when it's unset, on POSIX; %USERPROFILE% on Windows. UTF-8, without
+ * a trailing separator. Since 1.2.
+ *
+ * Returns as dino_path_temp does; fails with DINO_ENOENT when there's no home.
+ *
+ * @param  buf   Destination; may be NULL when size is 0.
+ * @param  size  Size of buf.
+ * @return The path's length without the NUL, or -1 on error.
+ */
+int dino_path_home(char *buf, size_t size);
+
+/**
+ * Where a program keeps its settings: $XDG_CONFIG_HOME, or ~/.config, on
+ * POSIX; %APPDATA% (roaming: it follows the user to other machines on a
+ * domain) on Windows. Put files under a directory named after the program, and
+ * create it first: it may not exist. UTF-8, without a trailing separator.
+ * Since 1.2.
+ *
+ * Returns as dino_path_home does.
+ *
+ * @param  buf   Destination; may be NULL when size is 0.
+ * @param  size  Size of buf.
+ * @return The path's length without the NUL, or -1 on error.
+ */
+int dino_path_config(char *buf, size_t size);
+
+/**
+ * Where a program keeps its data (caches, databases, logs): $XDG_DATA_HOME,
+ * or ~/.local/share, on POSIX; %LOCALAPPDATA% (this machine only) on
+ * Windows. As dino_path_config otherwise. Since 1.2.
+ *
+ * @param  buf   Destination; may be NULL when size is 0.
+ * @param  size  Size of buf.
+ * @return The path's length without the NUL, or -1 on error.
+ */
+int dino_path_data(char *buf, size_t size);
+
+/**
  * Initialize fs environment.
  *
  * Points any of stdin, stdout and stderr that are closed at /dev/null.

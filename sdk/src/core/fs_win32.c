@@ -131,6 +131,39 @@ int dino_path_temp(char *buf, size_t size)
     return copy_out_wide(buf, size, path, (int)len);
 }
 
+// The environment's copy, which Windows sets for every logon session.
+static int env_dir(char *buf, size_t size, const WCHAR *name)
+{
+    // An empty string on every failure, as the SDK's out-parameters are.
+    if (buf && size)
+        buf[0] = '\0';
+    if (!buf && size)
+        return dino__fail(DINO_EINVAL);
+    WCHAR path[32768]; // the longest a variable can be
+    DWORD len = GetEnvironmentVariableW(name, path, 32768);
+    if (len == 0 || len >= 32768)
+        return dino__fail(DINO_ENOENT);
+    // Without a trailing separator, unless all that is left is a drive's root.
+    while (len > 3 && (path[len - 1] == L'\\' || path[len - 1] == L'/'))
+        len--;
+    return copy_out_wide(buf, size, path, (int)len);
+}
+
+int dino_path_home(char *buf, size_t size)
+{
+    return env_dir(buf, size, L"USERPROFILE");
+}
+
+int dino_path_config(char *buf, size_t size)
+{
+    return env_dir(buf, size, L"APPDATA");
+}
+
+int dino_path_data(char *buf, size_t size)
+{
+    return env_dir(buf, size, L"LOCALAPPDATA");
+}
+
 int dino_path_executable(char *buf, size_t size)
 {
     // An empty string on every failure, as the SDK's out-parameters are.
