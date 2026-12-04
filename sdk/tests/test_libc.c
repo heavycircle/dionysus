@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -215,6 +216,111 @@ UTEST(libc, ioctl_tiocgwinsz_refuses_what_isnt_a_terminal)
     errno = 0;
     EXPECT_EQ(-1, ioctl(-1, TIOCGWINSZ, &ws));
     EXPECT_EQ(EBADF, errno);
+}
+
+// The SDK defines getline and getdelim on Windows (sdk/src/libc).
+#define LINES_FILE "test_libc_lines.txt"
+
+UTEST(libc, getline_reads_lines_of_any_length)
+{
+    char long_line[300];
+    memset(long_line, 'x', sizeof(long_line) - 1);
+    long_line[sizeof(long_line) - 1] = '\0';
+    FILE *f                          = fopen(LINES_FILE, "wb");
+    ASSERT_TRUE(f != NULL);
+    fprintf(f, "one\n\n%s\nlast", long_line);
+    fclose(f);
+
+    f = fopen(LINES_FILE, "rb");
+    ASSERT_TRUE(f != NULL);
+    char  *line = NULL;
+    size_t size = 0;
+    EXPECT_EQ(4, (int)getline(&line, &size, f));
+    EXPECT_STREQ("one\n", line);
+    EXPECT_EQ(1, (int)getline(&line, &size, f));
+    EXPECT_STREQ("\n", line);
+    EXPECT_EQ(300, (int)getline(&line, &size, f));
+    EXPECT_EQ(0, strncmp(line, long_line, 299));
+    EXPECT_GE(size, 301u);
+    EXPECT_EQ(4, (int)getline(&line, &size, f)); // no newline at the end
+    EXPECT_STREQ("last", line);
+    EXPECT_EQ(-1, (int)getline(&line, &size, f));
+    rewind(f);
+    EXPECT_EQ(2, (int)getdelim(&line, &size, 'n', f));
+    EXPECT_STREQ("on", line);
+    free(line);
+    fclose(f);
+    remove(LINES_FILE);
+    errno = 0;
+    EXPECT_EQ(-1, (int)getline(NULL, &size, stdin));
+    EXPECT_EQ(EINVAL, errno);
+}
+
+// The SDK defines memmem and strsep on Windows (sdk/src/libc).
+UTEST(libc, memmem_finds_bytes_past_a_nul)
+{
+    const char hay[] = "ab\0abc\0abcd";
+    EXPECT_TRUE(memmem(hay, sizeof(hay), "abc\0", 4) == hay + 3);
+    EXPECT_TRUE(memmem(hay, sizeof(hay), "abcd", 4) == hay + 7);
+    EXPECT_TRUE(memmem(hay, sizeof(hay), "abcde", 5) == NULL);
+    EXPECT_TRUE(memmem(hay, 3, "abc", 3) == NULL);
+    EXPECT_TRUE(memmem(hay, sizeof(hay), "", 0) == hay);
+    EXPECT_TRUE(memmem(hay, 2, "abc", 3) == NULL);
+}
+
+UTEST(libc, strsep_keeps_empty_fields)
+{
+    char  buf[] = "a,,b;c";
+    char *rest  = buf;
+    EXPECT_STREQ("a", strsep(&rest, ",;"));
+    EXPECT_STREQ("", strsep(&rest, ",;"));
+    EXPECT_STREQ("b", strsep(&rest, ",;"));
+    EXPECT_STREQ("c", strsep(&rest, ",;"));
+    EXPECT_TRUE(rest == NULL);
+    EXPECT_TRUE(strsep(&rest, ",;") == NULL);
+}
+
+// The SDK defines flock on Windows (sdk/src/libc), advisory as on Linux. A
+// lock belongs to the open file, so two opens conflict within one process.
+#define LOCK_FILE "test_libc_lock.txt"
+
+UTEST(libc, flock_is_advisory_and_per_open_file)
+{
+    FILE *a = fopen(LOCK_FILE, "wb");
+    FILE *b = fopen(LOCK_FILE, "rb+");
+    ASSERT_TRUE(a != NULL);
+    ASSERT_TRUE(b != NULL);
+    EXPECT_EQ(0, flock(fileno(a), LOCK_EX | LOCK_NB));
+    errno = 0;
+    EXPECT_EQ(-1, flock(fileno(b), LOCK_EX | LOCK_NB));
+    EXPECT_EQ(EWOULDBLOCK, errno);
+    errno = 0;
+    EXPECT_EQ(-1, flock(fileno(b), LOCK_SH | LOCK_NB));
+    EXPECT_EQ(EWOULDBLOCK, errno);
+    // Advisory: the lock doesn't stop another open from writing.
+    EXPECT_EQ(4u, fwrite("data", 1, 4, b));
+    EXPECT_EQ(0, fflush(b));
+
+    // Shared locks share; exclusive waits for them all.
+    EXPECT_EQ(0, flock(fileno(a), LOCK_SH));
+    EXPECT_EQ(0, flock(fileno(b), LOCK_SH | LOCK_NB));
+    errno = 0;
+    EXPECT_EQ(-1, flock(fileno(a), LOCK_EX | LOCK_NB));
+    EXPECT_EQ(EWOULDBLOCK, errno);
+    EXPECT_EQ(0, flock(fileno(b), LOCK_UN));
+    EXPECT_EQ(0, flock(fileno(a), LOCK_EX | LOCK_NB));
+    EXPECT_EQ(0, flock(fileno(a), LOCK_UN));
+    EXPECT_EQ(0, flock(fileno(a), LOCK_UN)); // not locked: still 0
+
+    errno = 0;
+    EXPECT_EQ(-1, flock(fileno(a), 0));
+    EXPECT_EQ(EINVAL, errno);
+    errno = 0;
+    EXPECT_EQ(-1, flock(-1, LOCK_EX));
+    EXPECT_EQ(EBADF, errno);
+    fclose(a);
+    fclose(b);
+    remove(LOCK_FILE);
 }
 
 UTEST_MAIN()
