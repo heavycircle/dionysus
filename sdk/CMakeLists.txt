@@ -68,6 +68,7 @@ if(WIN32)
         src/libc/ioctl_win32.c
         src/libc/memmem_win32.c
         src/libc/mkdir_win32.c
+        src/libc/mmap_win32.c
         src/libc/poll_win32.c
         src/libc/remove_win32.c
         src/libc/rename_win32.c

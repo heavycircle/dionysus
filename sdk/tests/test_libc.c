@@ -15,6 +15,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -158,12 +159,17 @@ UTEST(libc, fsync_fails_at_once_on_a_pipe)
     close(fds[1]);
 }
 
-// The SDK defines sysconf on Windows (sdk/src/libc), for the CPU counts only.
+// The SDK defines sysconf on Windows (sdk/src/libc), for the CPU counts and
+// the page size.
 UTEST(libc, sysconf_counts_the_cpus)
 {
     long online = sysconf(_SC_NPROCESSORS_ONLN);
     EXPECT_GE(online, 1);
     EXPECT_LE(online, sysconf(_SC_NPROCESSORS_CONF));
+    long page = sysconf(_SC_PAGESIZE);
+    EXPECT_GE(page, 4096);
+    EXPECT_EQ(0, page & (page - 1));
+    EXPECT_EQ(page, sysconf(_SC_PAGE_SIZE));
     errno = 0;
     EXPECT_EQ(-1, sysconf(-1));
     EXPECT_EQ(EINVAL, errno);
@@ -321,6 +327,92 @@ UTEST(libc, flock_is_advisory_and_per_open_file)
     fclose(a);
     fclose(b);
     remove(LOCK_FILE);
+}
+
+// The SDK defines mmap, munmap and msync on Windows (sdk/src/libc). Windows
+// views start at multiples of 64 KiB, so the offset here is one page past one:
+// fine on Linux, and the shim has to map from below it.
+#define MAP_FILE_NAME "test_libc_mmap.bin"
+#define MAP_FILE_SIZE (2 * 65536 + 16384)
+
+static char map_byte(long i)
+{
+    return (char)(i * 7 + i / 4093);
+}
+
+static char byte_in_file(long at)
+{
+    FILE *f = fopen(MAP_FILE_NAME, "rb");
+    char  c = 0;
+    if (!f)
+        return 0;
+    if (fseek(f, at, SEEK_SET) != 0 || fread(&c, 1, 1, f) != 1)
+        c = 0;
+    fclose(f);
+    return c;
+}
+
+UTEST(libc, mmap_maps_a_file_shared_and_private)
+{
+    FILE *f = fopen(MAP_FILE_NAME, "wb");
+    ASSERT_TRUE(f != NULL);
+    for (long i = 0; i < MAP_FILE_SIZE; i++)
+        fputc(map_byte(i), f);
+    fclose(f);
+    long page = sysconf(_SC_PAGESIZE);
+    long off  = 65536 + page;
+    f         = fopen(MAP_FILE_NAME, "rb+");
+    ASSERT_TRUE(f != NULL);
+    int fd = fileno(f);
+
+    char *r = mmap(NULL, (size_t)page, PROT_READ, MAP_SHARED, fd, off);
+    ASSERT_TRUE(r != MAP_FAILED);
+    EXPECT_EQ(0u, (unsigned long)((size_t)r % (size_t)page));
+    int same = 1;
+    for (long i = 0; i < page; i++)
+        same &= r[i] == map_byte(off + i);
+    EXPECT_TRUE(same);
+    EXPECT_EQ(0, munmap(r, (size_t)page));
+
+    // Shared: writes reach the file.
+    char *w = mmap(NULL, (size_t)page, PROT_READ | PROT_WRITE, MAP_SHARED, fd, off);
+    ASSERT_TRUE(w != MAP_FAILED);
+    w[1] = 'X';
+    EXPECT_EQ(0, msync(w, (size_t)page, MS_SYNC));
+    EXPECT_EQ(0, munmap(w, (size_t)page));
+    EXPECT_EQ('X', byte_in_file(off + 1));
+
+    // Private: writes stay in the process.
+    char *p = mmap(NULL, (size_t)page, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    ASSERT_TRUE(p != MAP_FAILED);
+    p[0] = (char)(map_byte(0) + 1);
+    EXPECT_EQ(0, munmap(p, (size_t)page));
+    EXPECT_EQ(map_byte(0), byte_in_file(0));
+
+    // An offset that isn't a multiple of the page size, and a length of 0.
+    errno = 0;
+    EXPECT_TRUE(mmap(NULL, 16, PROT_READ, MAP_SHARED, fd, 1) == MAP_FAILED);
+    EXPECT_EQ(EINVAL, errno);
+    errno = 0;
+    EXPECT_TRUE(mmap(NULL, 0, PROT_READ, MAP_SHARED, fd, 0) == MAP_FAILED);
+    EXPECT_EQ(EINVAL, errno);
+
+    fclose(f);
+    EXPECT_EQ(0, remove(MAP_FILE_NAME));
+}
+
+UTEST(libc, mmap_anonymous_memory_is_zeroed_and_writable)
+{
+    size_t len = 3 * (size_t)sysconf(_SC_PAGESIZE);
+    char  *m   = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    ASSERT_TRUE(m != MAP_FAILED);
+    int zero = 1;
+    for (size_t i = 0; i < len; i++)
+        zero &= m[i] == 0;
+    EXPECT_TRUE(zero);
+    memset(m, 'a', len);
+    EXPECT_EQ('a', m[len - 1]);
+    EXPECT_EQ(0, munmap(m, len));
 }
 
 UTEST_MAIN()
