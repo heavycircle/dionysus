@@ -1387,6 +1387,78 @@ case_library_checkout() {
     grep -q 'another copy of this project (same)' out || { cat out; return 1; }
 }
 
+# dino_tests(): the template's default glob, other globs, SOURCES shared by
+# every test, and no tests at all.
+case_dino_tests_helper() {
+    project tests_helper
+    grep -qx 'dino_tests()' CMakeLists.txt || { cat CMakeLists.txt; return 1; }
+    echo 'int fixture(void) { return 3; }' >tests/fixture.c
+    printf '#include <utest.h>\nint fixture(void);\nUTEST(f, three) { EXPECT_EQ(3, fixture()); }\nUTEST_MAIN()\n' >tests/test_fixture.c
+    cp tests/test_fixture.c tests/check_more.c
+    sed -i 's|^dino_tests()$|dino_tests(tests/test_*.c tests/check_*.c SOURCES tests/fixture.c)|' CMakeLists.txt
+    dino test >out 2>&1 || { cat out; return 1; }
+    grep -q '100% tests passed, 0 tests failed out of 3$' out || { cat out; return 1; }
+    rm tests/*.c
+    dino build >out 2>&1 || { cat out; return 1; }
+}
+
+# dino_library(): the alias, include/ by default, INTERFACE, LINK, SHARED
+# refused; dino_tests(LIBRARIES) creates nothing in a project using it, and
+# dino_third_party() keeps upstream warnings out of both.
+case_library_helpers() {
+    local lib=$work/libs/helped
+    rm -rf "$lib" && mkdir -p "$lib/src" "$lib/include/helped" "$lib/headers/hdr" "$lib/tests"
+    cd "$lib" || return 1
+    echo 'int helped_value(void);' >"$lib/include/helped/helped.h"
+    echo '#include <helped/helped.h>
+int helped_value(void) { return 7; }' >"$lib/src/lib.c"
+    echo '#define HDR_VALUE 7' >"$lib/headers/hdr/hdr.h"
+    printf '#include <helped/helped.h>\n#include <hdr/hdr.h>\n#include <utest.h>\nUTEST(h, v) { EXPECT_EQ(HDR_VALUE, helped_value()); }\nUTEST_MAIN()\n' >"$lib/tests/test_main.c"
+    cat >"$lib/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.20)
+project(helped C)
+dino_require_sdk(1.3)
+dino_library(helped_hdr INTERFACE ALIAS helped::hdr INCLUDE headers)
+dino_library(helped ALIAS helped::helped SOURCES src/lib.c LINK PUBLIC helped::hdr)
+dino_third_party(helped::helped)
+dino_tests(LIBRARIES helped::helped)
+message(NOTICE "helped: DINO_TOP_LEVEL=${DINO_TOP_LEVEL}")
+CMAKE
+    dino test -v -C "$lib" >out 2>&1 || { cat out; return 1; }
+    grep -q 'helped: DINO_TOP_LEVEL=ON' out || { cat out; return 1; }
+
+    export DINO_LIBRARY_PATH=$lib
+    project helped_app
+    printf '#include <helped/helped.h>\nint main(void) { return helped_value() == 7 ? 0 : 1; }\n' >src/main.c
+    # shellcheck disable=SC2016
+    echo 'target_link_libraries(helped_app PRIVATE helped::helped)
+message(NOTICE "app: DINO_TOP_LEVEL=${DINO_TOP_LEVEL}")' >>CMakeLists.txt
+    dino test -v >out 2>&1 || { cat out; return 1; }
+    grep -q '100% tests passed, 0 tests failed out of 1$' out || { cat out; return 1; }
+    grep -q 'helped: DINO_TOP_LEVEL=OFF' out || { cat out; return 1; }
+    grep -q 'app: DINO_TOP_LEVEL=ON' out || { cat out; return 1; }
+    dino run >out 2>&1 || { cat out; return 1; }
+    # -w on the library's own sources; its headers are system ones for the app.
+    # One argument per line, after the entry's "file".
+    entry() { awk -v f="$1" 'index($0, "\"file\": ") && index($0, f) { p = 1 } p { print } p && /^  }/ { p = 0 }' compile_commands.json; }
+    entry src/lib.c | grep -qx '  *"-w",' || { entry src/lib.c; return 1; }
+    entry src/main.c | grep -A1 -x '  *"-isystem",' | grep -q "\"$lib/include\"" || { entry src/main.c; return 1; }
+
+    echo 'dino_library(helped_shared SHARED SOURCES src/lib.c)' >>"$lib/CMakeLists.txt"
+    dino build >out 2>&1 && { cat out; return 1; }
+    grep -q 'dino_library(helped_shared): every dino program is linked statically' out || { cat out; return 1; }
+}
+
+# dino_require_sdk() passes for this SDK and names the project when it's older.
+case_require_sdk() {
+    project require_sdk
+    sed -i 's/^project(require_sdk C)$/&\ndino_require_sdk(1.0)/' CMakeLists.txt
+    dino build >out 2>&1 || { cat out; return 1; }
+    sed -i 's/dino_require_sdk(1.0)/dino_require_sdk(99.0)/' CMakeLists.txt
+    dino build >out 2>&1 && { cat out; return 1; }
+    grep -q 'require_sdk needs the dino SDK 99.0 or newer (found 1\.' out || { cat out; return 1; }
+}
+
 # Tests a library registers with add_test() run when the library is tested,
 # and are disabled, not run and not failed, in a project that uses it.
 case_library_add_test() {
