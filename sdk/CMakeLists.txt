@@ -81,6 +81,7 @@ endif()
 add_library(dino_util STATIC
     src/util/fs.c
     src/util/logging.c
+    src/util/network.c
 )
 target_link_libraries(dino_util PUBLIC dino_core)
 

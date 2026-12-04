@@ -9,12 +9,15 @@
 
 #include <netdb.h>
 #include <netinet/tcp.h>
+#include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include <utest.h>
 
 #include <dino/core/error.h>
 #include <dino/core/network.h>
 #include <dino/core/time.h>
+#include <dino/util/network.h>
 
 #include "../src/core/thread_internal.h"
 #include "net_helpers.h"
@@ -309,6 +312,89 @@ UTEST(network, last_error_reads_a_failed_posix_call)
     EXPECT_GT(0, recv_some(s, buf, 1));
     EXPECT_EQ(DINO_ENOTCONN, dino_socket_last_error());
     dino_socket_close(s);
+}
+
+/* ---- dino_socket_send_all and dino_socket_recv_exact (dino/util) ---- */
+
+#define BIG (4 << 20) // well past both sides' socket buffers
+
+struct big_send
+{
+    dino_socket_t sock;
+    const char   *data;
+    int           result;
+};
+
+static void *send_big(void *arg)
+{
+    struct big_send *s = arg;
+    s->result          = dino_socket_send_all(s->sock, s->data, BIG);
+    return NULL;
+}
+
+UTEST(network, send_all_and_recv_exact_move_every_byte)
+{
+    struct pair p;
+    ASSERT_EQ(0, open_pair(&p, AF_INET, "127.0.0.1"));
+    char *out = malloc(BIG), *in = malloc(BIG);
+    ASSERT_TRUE(out && in);
+    for (int i = 0; i < BIG; i++)
+        out[i] = (char)(i * 7 + i / 251);
+
+    struct big_send s = { p.client, out, -2 };
+    pthread_t       t;
+    ASSERT_EQ(0, pthread_create(&t, NULL, send_big, &s));
+    EXPECT_EQ(BIG, dino_socket_recv_exact(p.peer, in, BIG));
+    pthread_join(t, NULL);
+    EXPECT_EQ(0, s.result);
+    EXPECT_EQ(0, memcmp(out, in, BIG));
+    free(out);
+    free(in);
+    close_pair(&p);
+}
+
+UTEST(network, recv_exact_stops_short_when_the_peer_closes)
+{
+    struct pair p;
+    ASSERT_EQ(0, open_pair(&p, AF_INET, "127.0.0.1"));
+    ASSERT_EQ(0, dino_socket_send_all(p.client, "abc", 3));
+    dino_socket_close(p.client);
+    p.client = DINO_INVALID_SOCKET;
+    char buf[10];
+    EXPECT_EQ(3, dino_socket_recv_exact(p.peer, buf, sizeof(buf)));
+    EXPECT_EQ(0, memcmp(buf, "abc", 3));
+    EXPECT_EQ(0, dino_socket_recv_exact(p.peer, buf, sizeof(buf)));
+    close_pair(&p);
+}
+
+// The docs' multicast join: the same source on every target, though Winsock's
+// IP_ADD_MEMBERSHIP has another value. A host without a multicast route
+// (some containers) can't join, which skips the test.
+UTEST(network, multicast_join_and_receive_over_loopback)
+{
+    dino_socket_t rx = bound_socket(AF_INET, SOCK_DGRAM, "0.0.0.0", 0);
+    ASSERT_NE(DINO_INVALID_SOCKET, rx);
+    struct ip_mreq join;
+    memset(&join, 0, sizeof(join));
+    inet_pton(AF_INET, "239.255.77.77", &join.imr_multiaddr);
+    join.imr_interface.s_addr = htonl(INADDR_LOOPBACK);
+    if (setsockopt(rx, IPPROTO_IP, IP_ADD_MEMBERSHIP, (const char *)&join, sizeof(join)) != 0)
+    {
+        dino_socket_close(rx);
+        UTEST_SKIP("this host can't join a multicast group on loopback");
+    }
+    ASSERT_EQ(0, dino_socket_set_timeouts(rx, 5000, -1)); // fail rather than hang
+    dino_socket_t tx = dino_socket_create(AF_INET, SOCK_DGRAM, 0);
+    ASSERT_NE(DINO_INVALID_SOCKET, tx);
+    struct in_addr via;
+    via.s_addr = htonl(INADDR_LOOPBACK);
+    EXPECT_EQ(0, setsockopt(tx, IPPROTO_IP, IP_MULTICAST_IF, (const char *)&via, sizeof(via)));
+    EXPECT_EQ(5, sendto_ip(tx, "hello", 5, "239.255.77.77", local_port(rx)));
+    char buf[8] = { 0 };
+    EXPECT_EQ(5, recv_some(rx, buf, sizeof(buf)));
+    EXPECT_STREQ("hello", buf);
+    dino_socket_close(tx);
+    dino_socket_close(rx);
 }
 
 UTEST(network, accept_on_unlistened_socket_fails)
