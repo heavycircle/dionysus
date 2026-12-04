@@ -54,7 +54,8 @@ int dino_net_init(void);
  * platform (the defaults differ); clear IPV6_V6ONLY with setsockopt for one
  * that also takes IPv4.
  *
- * @param  domain    AF_INET or AF_INET6.
+ * @param  domain    AF_INET, AF_INET6 or AF_UNIX (Windows 10 1803 and later,
+ *                   stream only).
  * @param  type      SOCK_STREAM or SOCK_DGRAM.
  * @param  protocol  0, IPPROTO_TCP or IPPROTO_UDP.
  * @return Socket, or DINO_INVALID_SOCKET on failure.
