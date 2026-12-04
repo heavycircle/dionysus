@@ -125,6 +125,29 @@ if (len < 0 || (size_t)len >= sizeof(tmp))
 
 Create files in the temporary directory with `mkstemp`, or a directory with `mkdtemp`, so two programs never pick the same name.
 
+## Home, settings and data directories
+
+Where a program keeps its files between runs has no portable name either. Since 1.2 the SDK returns each, like `dino_path_temp`: UTF-8, without a trailing separator, and `snprintf`-style.
+
+| Function                                       | Linux                                   | Windows                                   |
+| ---------------------------------------------- | --------------------------------------- | ----------------------------------------- |
+| `int dino_path_home(char *buf, size_t size)`   | `$HOME`, else the user's password entry | `%USERPROFILE%`                           |
+| `int dino_path_config(char *buf, size_t size)` | `$XDG_CONFIG_HOME`, else `~/.config`    | `%APPDATA%`: follows the user on a domain |
+| `int dino_path_data(char *buf, size_t size)`   | `$XDG_DATA_HOME`, else `~/.local/share` | `%LOCALAPPDATA%`: this machine only       |
+
+```c
+char dir[1024];
+int  len = dino_path_config(dir, sizeof(dir));
+if (len < 0 || (size_t)len + sizeof("/myapp") > sizeof(dir))
+    return 1;
+strcat(dir, "/myapp");
+dino_mkdir_p(dir, 0700); // may not exist yet: create it before the first save
+```
+
+- **Settings in config, everything else in data:** a cache, a database or a log can be large, and Windows copies `%APPDATA%` to every machine the user logs on to.
+- **An XDG variable that's empty or relative** is ignored, as the XDG spec says, and the default under the home directory is used.
+- **Failure:** `-1` with [`dino_error()`](error.md) of `DINO_ENOENT` when there's no home: neither `HOME` nor a password entry on Linux, or the variable unset on Windows.
+
 ## UTF-8 on Windows
 
 Executables made with `dino_executable()` and `dino_test()` run with UTF-8 as their Windows code page, so `argv`, `fopen`, `getenv` and `printf` take and give UTF-8, as on Linux and as the SDK's own functions do. Two things make that work:
