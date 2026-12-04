@@ -85,6 +85,25 @@ int main(void)
 
 The `dino_socket_*` calls report why they failed through [`dino_error()`](error.md). The POSIX calls report through `errno` on Linux and `WSAGetLastError()` on Windows; `dino_socket_last_error()` reads whichever applies.
 
+## Sending and receiving whole messages
+
+`#include <dino/util/network.h>` · `dino_util` · since 1.2
+
+The loop every protocol needs around a short `send` or `recv`, for blocking stream sockets:
+
+| Function                                 | Does                                                                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `dino_socket_send_all(sock, buf, len)`   | Send every byte, calling `dino_socket_send` as often as it takes. `0`, or `-1` (part may be sent: close the connection). |
+| `dino_socket_recv_exact(sock, buf, len)` | Receive exactly `len` bytes. Returns `len`; fewer if the peer closed first (`0` if before any); `-1` on failure.         |
+
+```c
+// A message with a 4-byte length in front, big-endian.
+uint8_t  head[4];
+if (dino_socket_recv_exact(sock, head, 4) != 4)
+    return -1; // closed or failed
+uint32_t len = (uint32_t)head[0] << 24 | head[1] << 16 | head[2] << 8 | head[3];
+```
+
 ## Writing portable socket code
 
 - **Buffers and option values** are `char *` on Windows. Cast option values: `setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, (const char *)&on, sizeof(on))` builds on every target; a `void *` buffer converts on its own.
@@ -94,10 +113,29 @@ The `dino_socket_*` calls report why they failed through [`dino_error()`](error.
 - **Datagrams:** receive them with `dino_socket_recvfrom`. A plain `recv` of a datagram larger than the buffer fails on Windows. A client that went away doesn't break a UDP server: Windows would report the ICMP "port unreachable" from the next receive, and `dino_socket_create` turns that off.
 - **`poll` and `select`** work on sockets everywhere; on Windows they don't take pipes or files (see [poll and select](io.md)).
 
+## Linger, buffer sizes and multicast
+
+These are plain `setsockopt` calls with the same names on every target; where they behave differently, it's in the details below.
+
+- **Linger (`SO_LINGER`)** takes a `struct linger` everywhere. `l_onoff = 1, l_linger = 0` makes close send a reset instead of finishing the connection, on both platforms: the peer sees `DINO_ECONNRESET`, and unsent data is thrown away. A timeout above 0 makes close wait for the data to go out on Linux; on Windows it does too, but a non-blocking socket fails the close with `WSAEWOULDBLOCK` instead, so leave linger off for non-blocking sockets.
+- **Buffer sizes (`SO_SNDBUF`, `SO_RCVBUF`):** Linux doubles the value you set, for its own bookkeeping, and `getsockopt` reports the doubled size; Windows keeps it as given. Set the size you want and don't compare what you read back. Linux also caps it at `/proc/sys/net/core/rmem_max` and `wmem_max` without an error.
+- **Multicast:** `struct ip_mreq` and `IP_ADD_MEMBERSHIP`, `IP_MULTICAST_IF`, `IP_MULTICAST_TTL` and `IP_MULTICAST_LOOP` exist on every target (Winsock's constants have other values, which the same source picks up). Bind the receiving socket to `INADDR_ANY` and the group's port, then join:
+
+```c
+struct ip_mreq join;
+memset(&join, 0, sizeof(join));
+inet_pton(AF_INET, "239.255.0.1", &join.imr_multiaddr);
+join.imr_interface.s_addr = htonl(INADDR_ANY); // or one interface's address
+if (setsockopt(sock, IPPROTO_IP, IP_ADD_MEMBERSHIP, (const char *)&join, sizeof(join)) != 0)
+    perror("join failed"); // no multicast route: some containers and VPNs
+```
+
+- **IPv6 groups** use `struct ipv6_mreq` with an interface index (`if_nametoindex`, or `0` for the default), and `IPV6_JOIN_GROUP`, which Linux also calls `IPV6_ADD_MEMBERSHIP`. Use `IPV6_JOIN_GROUP`, the name both have.
+
 ## Pitfalls
 
 - **Closing a socket doesn't stop a thread blocked on it.** A thread in an accept or receive wakes when another thread closes the socket on Windows, not on Linux (where `shutdown` wakes it, and the descriptor may meanwhile be reused). To be able to stop such a thread, wait with `poll`, a receive timeout or the [event loop](event.md) instead of blocking.
-- **Short transfers.** `send` may send fewer bytes than asked, and `recv` returns whatever has arrived: a message can come in pieces, or several can come together. Loop until you have what your protocol says you should.
+- **Short transfers.** `send` may send fewer bytes than asked, and `recv` returns whatever has arrived: a message can come in pieces, or several can come together. Loop until you have what your protocol says you should, or, on a blocking stream socket, use [`dino_socket_send_all` and `dino_socket_recv_exact`](#sending-and-receiving-whole-messages).
 - **Non-blocking sockets** fail when they would have waited: the `dino_socket_*` calls with `DINO_EAGAIN` in `dino_error()`, the POSIX ones with `DINO_EAGAIN` from `dino_socket_last_error()`. Use `poll` or the [event loop](event.md) to learn when to call again.
 - **Socket timeouts cover receives and sends only.** Linux also applies the receive limit to `accept` and the send limit to a blocking `connect`; Windows applies neither. To give up on those, use `poll`, the event loop, or `dino_socket_connect_timeout`.
 - **After a timeout, close the socket.** A `dino_socket_connect_timeout` that ran out may still be connecting in the background, and Windows leaves a socket whose receive or send timed out in an undefined state, with data possibly lost or partly sent. Only `dino_socket_recvfrom` and `dino_socket_send` report a timeout as `DINO_ETIMEDOUT` everywhere: a raw `recv` says `EAGAIN` on Linux and `WSAETIMEDOUT` on Windows.
