@@ -70,7 +70,7 @@ Put per-platform code like this in separate files selected in CMake, not `#ifdef
 
 ## Not covered yet
 
-Planned, with no `dino_*` call today: memory-mapped files, notification of console close and `SIGTERM`, and the home directory. The temporary directory and the running program's path have one since 1.0 ([fs](fs.md#the-temporary-directory-and-the-programs-own-path)).
+Planned, with no `dino_*` call today: memory-mapped files and notification of console close and `SIGTERM`. The temporary directory and the running program's path have one since 1.0 ([fs](fs.md#the-temporary-directory-and-the-programs-own-path)).
 
 ## Out of scope
 
