@@ -79,6 +79,26 @@ else if (rename("conf.tmp", "conf") != 0)
 - **A file open only for reading:** Linux flushes the file through it, but Windows flushes only through a descriptor that can write, and fails with `EBADF`. Call `fsync` on the descriptor that wrote.
 - **Opting out:** a project with its own Windows `fsync` (`#define fsync _commit`, say) keeps working; to leave the SDK's out, set `DINO_NO_LIBC_SHIMS` before `project()`.
 
+## Locking a file
+
+`flock` from `<sys/file.h>` locks a whole file, for a pid file or to keep a second copy of a program from running. MinGW has no `flock`, so the SDK defines it on Windows (from 1.2), over `LockFileEx`.
+
+```c
+#include <stdio.h>
+#include <sys/file.h>
+
+FILE *f = fopen("app.lock", "w");
+if (!f || flock(fileno(f), LOCK_EX | LOCK_NB) != 0)
+    return fprintf(stderr, "already running\n"), 1;
+/* ... keep f open while the program runs: closing it releases the lock ... */
+```
+
+- **Operations:** `LOCK_SH` (shared: any number of holders), `LOCK_EX` (exclusive), `LOCK_UN` (release), with `LOCK_NB` to fail with `EWOULDBLOCK` instead of waiting.
+- **Advisory on both:** a lock only stops other `flock` calls. Reading and writing the file still work for everyone. Windows' own file locks would block them, so the SDK locks a byte far past the end of the file instead. Programs that lock the file with `LockFileEx` themselves don't see it.
+- **Per open file:** a lock belongs to the `fopen` or `open` that took it, not to the process, so a second `fopen` of the same file in the same program conflicts with it. Closing the file releases it, and so does the program ending.
+- **Changing** a shared lock to an exclusive one releases it first, on both platforms, so another process can get in between.
+- **Opting out:** `DINO_NO_LIBC_SHIMS` before `project()` leaves the SDK's `flock` out.
+
 ## Creating directories
 
 Use POSIX's `mkdir(path, mode)` from `<sys/stat.h>`. On Windows MinGW's `mkdir` takes the path alone, since Windows has no permission bits, so `mkdir(path, 0755)` wouldn't compile there: the SDK defines the two-argument form, which takes UTF-8 paths, ignores `mode`, and sets `errno` as Linux would (`EEXIST`, `ENOENT`, `ENOTDIR`, ...). MinGW's own one-argument `mkdir(path)` keeps working too. Since 1.0.
