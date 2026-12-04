@@ -1482,7 +1482,7 @@ add_test(third_old third_selftest)'
 
 cxx_project() {
     project "$1"
-    sed -i "s/^project($1 C)\$/project($1 C CXX)/; s/test_\\*\\.c)/test_*.cpp)/" CMakeLists.txt
+    sed -i "s/^project($1 C)\$/project($1 C CXX)/; s/^dino_tests()\$/dino_tests(tests\/test_*.cpp)/" CMakeLists.txt
     rm tests/test_main.c
 }
 
@@ -1550,7 +1550,7 @@ C
 # check is C, built in the SDK's directory, where C is enabled.
 case_leak_check_cxx_only() {
     project leak_cxx_only
-    sed -i 's/^project(leak_cxx_only C)$/project(leak_cxx_only CXX)/; s/\*\.c)/*.cpp)/' CMakeLists.txt
+    sed -i 's/^project(leak_cxx_only C)$/project(leak_cxx_only CXX)/; s/\*\.c)/*.cpp)/; s|^dino_tests()$|dino_tests(tests/test_*.cpp)|' CMakeLists.txt
     mv src/main.c src/main.cpp
     cat >tests/test_main.cpp <<'CPP'
 #include <cstdlib>
