@@ -29,6 +29,9 @@ for log in "$work"/tests/build/*/Testing/Temporary/LastTest.log; do
         win32:file_size.symlink_to_* | win64:file_size.symlink_to_*)
             echo "sdk: $target: skipped $name (wine can't create symbolic links)"
             ;;
+        win32:network.unix_socket_* | win64:network.unix_socket_*)
+            echo "sdk: $target: skipped $name (wine 10 has no AF_UNIX sockets)"
+            ;;
         *)
             echo "sdk: $target: unexpected skip: $name" >&2
             unexpected=1
