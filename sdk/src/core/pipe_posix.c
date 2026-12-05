@@ -32,11 +32,27 @@ int dino_pipe_create(dino_pipe_t *read_end, dino_pipe_t *write_end)
     *write_end = DINO_INVALID_PIPE;
 
     int fds[2];
+#ifdef __APPLE__
+    // No pipe2 before macOS 27. The descriptors are briefly inheritable, but
+    // the SDK's own spawns pass only what they're given
+    // (POSIX_SPAWN_CLOEXEC_DEFAULT, process_posix.c). macOS pipes grow to
+    // 64 KiB on their own.
+    if (pipe(fds) != 0)
+        return dino__fail_os();
+    if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(fds[1], F_SETFD, FD_CLOEXEC) != 0)
+    {
+        int rc = dino__fail_os();
+        close(fds[0]);
+        close(fds[1]);
+        return rc;
+    }
+#else
     if (pipe2(fds, O_CLOEXEC) != 0)
         return dino__fail_os();
     // Linux's default; set anyway so both platforms behave the same. Best
     // effort: an unprivileged process can't raise it past pipe-max-size.
     fcntl(fds[1], F_SETPIPE_SZ, PIPE_BYTES);
+#endif
     *read_end  = TO_HANDLE(fds[0]);
     *write_end = TO_HANDLE(fds[1]);
     return 0;
@@ -110,9 +126,18 @@ int dino_pipe_write(dino_pipe_t pipe, const void *buf, size_t len)
 
     if (n < 0 && errno == EPIPE && !already_pending)
     {
+#ifdef __APPLE__
+        // No sigtimedwait: sigwait returns at once for a signal that is
+        // pending, so check first.
+        sigset_t pending;
+        int      sig;
+        if (sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE))
+            sigwait(&pipe_only, &sig);
+#else
         const struct timespec now = { 0, 0 };
         while (sigtimedwait(&pipe_only, NULL, &now) < 0 && errno == EINTR)
             ;
+#endif
     }
     if (!was_blocked)
         pthread_sigmask(SIG_SETMASK, &old, NULL);

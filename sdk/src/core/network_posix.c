@@ -13,6 +13,30 @@
 
 #include "error_internal.h"
 
+#ifdef __APPLE__
+// macOS has no SOCK_CLOEXEC or accept4, and its accepted sockets inherit
+// O_NONBLOCK from the listener, where Linux's start out blocking as the docs
+// promise. SO_NOSIGPIPE does what MSG_NOSIGNAL does on Linux, for every send.
+#define SOCK_CLOEXEC 0
+#define MSG_NOSIGNAL 0
+
+static int darwin_socket(int s, int accepted)
+{
+    int on = 1;
+    if (fcntl(s, F_SETFD, FD_CLOEXEC) != 0
+        || setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) != 0)
+        return -1;
+    int fl = accepted ? fcntl(s, F_GETFL) : 0;
+    return fl < 0 || (accepted && fcntl(s, F_SETFL, fl & ~O_NONBLOCK) != 0) ? -1 : 0;
+}
+
+static int accept4(int s, struct sockaddr *addr, socklen_t *len, int flags)
+{
+    (void)flags;
+    return accept(s, addr, len);
+}
+#endif
+
 int dino_net_init(void)
 {
     return 0;
@@ -28,6 +52,14 @@ dino_socket_t dino_socket_create(int domain, int type, int protocol)
         dino__error_set_os();
         return DINO_INVALID_SOCKET;
     }
+#ifdef __APPLE__
+    if (darwin_socket(s, 0) != 0)
+    {
+        dino__error_set_os();
+        close(s);
+        return DINO_INVALID_SOCKET;
+    }
+#endif
     // The OS default differs (dual-stack on Linux, v6-only on Windows).
     int on = 1;
     if (domain == AF_INET6 && setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, &on, sizeof(on)) != 0)
@@ -66,6 +98,14 @@ dino_socket_t dino_socket_accept(dino_socket_t sock, struct sockaddr *addr, sock
         dino__error_set_os();
         return DINO_INVALID_SOCKET;
     }
+#ifdef __APPLE__
+    if (darwin_socket(client, 1) != 0)
+    {
+        dino__error_set_os();
+        close(client);
+        return DINO_INVALID_SOCKET;
+    }
+#endif
     return (dino_socket_t)client;
 }
 

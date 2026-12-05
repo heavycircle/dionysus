@@ -13,6 +13,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
 #include "error_internal.h"
 
 int dino_file_size(const char *path, uint64_t *size)
@@ -162,6 +166,23 @@ int dino_path_executable(char *buf, size_t size)
         buf[0] = '\0';
     if (!buf && size)
         return dino__fail(DINO_EINVAL);
+#ifdef __APPLE__
+    // The path the program was started by, which may hold symbolic links or
+    // "..": resolved, as /proc/self/exe is on Linux.
+    uint32_t len = 0;
+    _NSGetExecutablePath(NULL, &len);
+    char *given = malloc(len);
+    if (!given)
+        return dino__fail(DINO_ENOMEM);
+    char *path = _NSGetExecutablePath(given, &len) == 0 ? realpath(given, NULL) : NULL;
+    int   code = path ? 0 : dino__error_from_os();
+    free(given);
+    if (!path)
+        return dino__fail(code ? code : DINO_EOTHER);
+    int rc = copy_out(buf, size, path, strlen(path));
+    free(path);
+    return rc;
+#else
     // readlink doesn't say whether it cut the path short: grow until it fits.
     for (size_t cap = 256; cap <= 65536; cap *= 2)
     {
@@ -184,4 +205,5 @@ int dino_path_executable(char *buf, size_t size)
         free(path);
     }
     return dino__fail(DINO_EINVAL);
+#endif
 }

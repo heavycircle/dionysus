@@ -5,7 +5,7 @@
 #include "dino_portability.h"
 
 // kill() is POSIX, so strict C modes leave it out: when unsure, no warning.
-#if defined(DINO__WARNINGS) && !defined(DINO__SIGNAL_H) && (defined(_SIGNAL_H)) \
+#if defined(DINO__WARNINGS) && !defined(DINO__SIGNAL_H) && (defined(_SIGNAL_H) || defined(_USER_SIGNAL_H)) \
     && (defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) \
         || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE))
 #define DINO__SIGNAL_H

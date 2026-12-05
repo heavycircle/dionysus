@@ -4,7 +4,7 @@
 
 #include "dino_portability.h"
 
-#if defined(DINO__WARNINGS) && !defined(DINO__SYS_SELECT_H) && (defined(_SYS_SELECT_H))
+#if defined(DINO__WARNINGS) && !defined(DINO__SYS_SELECT_H) && (defined(_SYS_SELECT_H) || defined(_SYS_SELECT_H_))
 #define DINO__SYS_SELECT_H
 
 // POSIX 2001, which glibc's strict C modes leave out: when unsure, no warning.

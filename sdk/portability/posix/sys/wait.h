@@ -4,7 +4,7 @@
 
 #include "dino_portability.h"
 
-#if defined(DINO__WARNINGS) && !defined(DINO__SYS_WAIT_H) && (defined(_SYS_WAIT_H))
+#if defined(DINO__WARNINGS) && !defined(DINO__SYS_WAIT_H) && (defined(_SYS_WAIT_H) || defined(_SYS_WAIT_H_))
 #define DINO__SYS_WAIT_H
 
 __typeof__(waitpid) waitpid __attribute__((deprecated(
@@ -18,7 +18,9 @@ __typeof__(wait) wait __attribute__((deprecated(
 __typeof__(waitid) waitid __attribute__((deprecated(
     "waitid() is POSIX-only; use dino_process_wait() from <dino/core/process.h>")));
 #endif
-#if defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE)
+// Darwin exposes the BSD calls by its own level, which _POSIX_C_SOURCE lowers.
+#if (defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE)) \
+    && (!defined(__APPLE__) || __DARWIN_C_LEVEL >= __DARWIN_C_FULL)
 __typeof__(wait4) wait4 __attribute__((deprecated(
     "wait4() is POSIX-only; use dino_process_wait() from <dino/core/process.h>")));
 #endif

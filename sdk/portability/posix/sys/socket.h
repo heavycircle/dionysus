@@ -5,7 +5,7 @@
 #include "dino_portability.h"
 
 // Windows sockets are SOCKET handles, need WSAStartup and close with closesocket.
-#if defined(DINO__WARNINGS) && !defined(DINO__SYS_SOCKET_H) && (defined(_SYS_SOCKET_H))
+#if defined(DINO__WARNINGS) && !defined(DINO__SYS_SOCKET_H) && (defined(_SYS_SOCKET_H) || defined(_SYS_SOCKET_H_))
 #define DINO__SYS_SOCKET_H
 
 __typeof__(socket) socket __attribute__((deprecated(
@@ -19,7 +19,7 @@ __typeof__(send) send __attribute__((deprecated(
 
 __typeof__(recvfrom) recvfrom __attribute__((deprecated(
     "recvfrom() fails on a datagram larger than the buffer on Windows; use dino_socket_recvfrom() from <dino/core/network.h>")));
-#ifdef _GNU_SOURCE
+#if defined(_GNU_SOURCE) && defined(__linux__)
 __typeof__(accept4) accept4 __attribute__((deprecated(
     "accept4() is Linux-only; use dino_socket_accept() from <dino/core/network.h>")));
 #endif

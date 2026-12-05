@@ -4,7 +4,7 @@
 
 #include "dino_portability.h"
 
-#if defined(DINO__WARNINGS) && !defined(DINO__SPAWN_H) && (defined(_SPAWN_H))
+#if defined(DINO__WARNINGS) && !defined(DINO__SPAWN_H) && (defined(_SPAWN_H) || defined(_SPAWN_H_))
 #define DINO__SPAWN_H
 
 __typeof__(posix_spawn) posix_spawn __attribute__((deprecated(
