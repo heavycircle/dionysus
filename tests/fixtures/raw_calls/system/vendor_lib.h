@@ -8,7 +8,7 @@
 
 #include <pthread.h>
 
-#if !defined(__GLIBC__) || defined(__USE_XOPEN2K)
+#if (!defined(__GLIBC__) || defined(__USE_XOPEN2K)) && !defined(__APPLE__)
 static inline int vendor_set_clock(pthread_condattr_t *attr)
 {
     return pthread_condattr_setclock(attr, 1);

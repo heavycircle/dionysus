@@ -33,7 +33,7 @@ static int open_handles(void)
     DWORD count = 0;
     return GetProcessHandleCount(GetCurrentProcess(), &count) ? (int)count : -1;
 #else
-    DIR *dir = opendir("/proc/self/fd");
+    DIR *dir = opendir("/dev/fd");
     if (!dir)
         return -1;
     int count = 0;

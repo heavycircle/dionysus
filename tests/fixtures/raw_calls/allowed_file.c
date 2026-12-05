@@ -7,8 +7,10 @@
 void allowed_file(void);
 void allowed_file(void)
 {
+#ifndef __APPLE__
     pthread_condattr_t attr;
     pthread_condattr_setclock(&attr, 1);
+#endif
 #if defined(_WIN32) || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)
     usleep(1);
 #endif

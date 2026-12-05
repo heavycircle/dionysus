@@ -126,6 +126,8 @@ static size_t own_stack_bytes(void)
     ULONG_PTR low = 0, high = 0;
     GetCurrentThreadStackLimits(&low, &high);
     return (size_t)(high - low);
+#elif defined(__APPLE__)
+    return pthread_get_stacksize_np(pthread_self());
 #else
     pthread_attr_t attr;
     size_t         size = 0;

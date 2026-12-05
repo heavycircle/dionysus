@@ -310,8 +310,9 @@ UTEST(pipe, an_earlier_pending_sigpipe_is_left_alone)
     dino_pipe_close(w);
     EXPECT_TRUE(pipe_pending());
 
-    const struct timespec now = { 0, 0 };
-    EXPECT_EQ(SIGPIPE, sigtimedwait(&pipe_only, NULL, &now));
+    int sig = 0;
+    EXPECT_EQ(0, sigwait(&pipe_only, &sig)); // pending, so it doesn't block
+    EXPECT_EQ(SIGPIPE, sig);
     pthread_sigmask(SIG_SETMASK, &old, NULL);
 }
 #endif

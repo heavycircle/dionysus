@@ -207,7 +207,7 @@ UTEST(process, child_gets_only_the_standard_streams)
     int fd = dup(1);
     ASSERT_GE(fd, 3);
     char cmd[128];
-    snprintf(cmd, sizeof(cmd), "[ -e /proc/self/fd/%d ] && echo inherited || echo closed", fd);
+    snprintf(cmd, sizeof(cmd), "[ -e /dev/fd/%d ] && echo inherited || echo closed", fd);
     const char *const argv[] = SHELL(cmd);
     char              out[64];
     EXPECT_EQ(0, run(argv, NULL, out, sizeof(out)));
