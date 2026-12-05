@@ -8,6 +8,12 @@ include_guard(GLOBAL)
 
 function(dino_crypto name)
     cmake_parse_arguments(PARSE_ARGV 1 arg "SERVER" "" "WARNINGS")
+    # Its sources are C: a C++-only project (project(app CXX)) with a prebuilt
+    # SDK has no C compiler, and must add C to its languages to link it.
+    get_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+    if(NOT "C" IN_LIST languages)
+        return()
+    endif()
     get_filename_component(sdk "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
     set(m "${sdk}/vendor/mbedtls")
     set(a "${sdk}/vendor/ascon")
