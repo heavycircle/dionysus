@@ -342,7 +342,8 @@ jobs:
   # tests only, to catch an OS change under binaries built for 15.
   macos:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # cli.sh alone takes about 40 minutes on a hosted Mac.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

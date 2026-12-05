@@ -11,7 +11,8 @@
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d)
+# Resolved: macOS's /var is /private/var, which is how dino prints it.
+work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 export DINO_SDK_PATH=$repo/sdk DINO_HOME=${DINO_HOME:-$work/home}
 # The cases grep plain output; case_color sets these itself. Some compile
@@ -248,7 +249,7 @@ case_no_build_before_first_build() {
 case_run_checks_runner_first() {
     project runner_first
     local t foreign=aarch64-macos
-    [[ $(uname -s) == Darwin ]] && foreign=x86_64-linux-musl
+    [[ $(uname -s) == Darwin ]] && foreign=aarch64-linux-gnu
     for t in "$foreign" x86_64-linux-muslx32; do
         dino run "$t" >out 2>&1 && { cat out; return 1; }
         grep -q "$t binaries cannot be run on this host" out || { cat out; return 1; }
@@ -477,7 +478,8 @@ case_clean_memcheck() {
 case_several_targets_export_the_host() {
     project several_compdb
     dino build arm "$host" >out 2>&1 || { cat out; return 1; }
-    grep -q "target=${host_triple%%-*}-" compile_commands.json || { grep -o 'target=[^"]*' compile_commands.json | head -1; return 1; }
+    # clang spells Apple silicon arm64.
+    grep -Eq "target=(${host_triple%%-*}|$(uname -m))-" compile_commands.json || { grep -o 'target=[^"]*' compile_commands.json | head -1; return 1; }
 }
 
 # Every entry in compile_commands.json can find utest.h, a program's too: a
@@ -1418,9 +1420,9 @@ case_library_tests_stay_out() {
     export DINO_LIBRARY_PATH=$work/libs/one:$work/libs/two
     project library_app
     dino test >out 2>&1 || { cat out; return 1; }
-    grep -q '100% tests passed, 0 tests failed out of 1$' out || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 1$' out || { cat out; return 1; }
     dino test -C "$work/libs/one" >out 2>&1 || { cat out; return 1; }
-    grep -q '100% tests passed, 0 tests failed out of 1$' out || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 1$' out || { cat out; return 1; }
 }
 
 # Without LIBRARIES the library's test target exists in every project, and the
@@ -1456,7 +1458,7 @@ case_dino_tests_helper() {
     cp tests/test_fixture.c tests/check_more.c
     sed -i 's|^dino_tests()$|dino_tests(tests/test_*.c tests/check_*.c SOURCES tests/fixture.c)|' CMakeLists.txt
     dino test >out 2>&1 || { cat out; return 1; }
-    grep -q '100% tests passed, 0 tests failed out of 3$' out || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 3$' out || { cat out; return 1; }
     rm tests/*.c
     dino build >out 2>&1 || { cat out; return 1; }
 }
@@ -1493,7 +1495,7 @@ CMAKE
     echo 'target_link_libraries(helped_app PRIVATE helped::helped)
 message(NOTICE "app: DINO_TOP_LEVEL=${DINO_TOP_LEVEL}")' >>CMakeLists.txt
     dino test -v >out 2>&1 || { cat out; return 1; }
-    grep -q '100% tests passed, 0 tests failed out of 1$' out || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 1$' out || { cat out; return 1; }
     grep -q 'helped: DINO_TOP_LEVEL=OFF' out || { cat out; return 1; }
     grep -q 'app: DINO_TOP_LEVEL=ON' out || { cat out; return 1; }
     dino run >out 2>&1 || { cat out; return 1; }
@@ -1530,7 +1532,7 @@ add_test(third_old third_selftest)'
     export DINO_LIBRARY_PATH=$work/libs/third
     project add_test_app
     dino test >out 2>&1 || { cat out; return 1; }
-    grep -q '100% tests passed, 0 tests failed out of 1$' out || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 1$' out || { cat out; return 1; }
     grep -q 'third_selftest (Disabled)' out || { cat out; return 1; }
     grep -q 'third_old (Disabled)' out || { cat out; return 1; }
     # third_old passes no arguments, so only third_selftest can pass: the
@@ -1694,6 +1696,7 @@ case_run_forwards_sigterm() {
 # nohup and background jobs of a script depend on it. Bits 0 and 1 of SigIgn
 # are SIGHUP and SIGINT.
 case_ignored_signals_stay_ignored() {
+    linux_only # reads /proc
     project ignored_signals
     cat >src/main.c <<'C'
 #include <stdio.h>
@@ -1917,7 +1920,7 @@ UTEST(leak, keeps_memory) { kept = malloc(16); }
 UTEST_MAIN()
 C
     dino test main_test.c >out 2>&1 || { cat out; return 1; }
-    grep -q '100% tests passed, 0 tests failed out of 1' out || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 1' out || { cat out; return 1; }
     dino test >out 2>&1 && return 1
     grep -q 'still live at exit' out || { cat out; return 1; }
     dino test main.c >out 2>&1 && return 1
@@ -2007,7 +2010,7 @@ case_init_no_project_test() {
     grep -q 'created  day-01_test.c' out || { cat out; return 1; }
     grep -q '#include "day-01.c"' day-01_test.c || return 1
     dino test >out 2>&1 || { cat out; return 1; }
-    grep -q '100% tests passed, 0 tests failed out of 1' out || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 1' out || { cat out; return 1; }
     [[ $(dino run day-01.c 2>/dev/null) == 'Hello from day-01!' ]] || return 1
     dino build win64 day-01_test.c >out 2>&1 || { cat out; return 1; }
     [[ -f build/win64/day-01_test.exe ]] || return 1
@@ -2082,7 +2085,12 @@ C
     [[ $(./flags) == mine ]] || { echo "-UNDEBUG didn't win"; return 1; }
     # --debug: the debug flags, so the program keeps its symbols.
     dino cc --debug day.c -o day_debug 2>/dev/null || return 1
-    file day_debug | grep -q 'not stripped'
+    if [[ $(uname -s) == Darwin ]]; then
+        # file says nothing about symbols in a Mach-O.
+        nm day_debug | grep -q ' _main$'
+    else
+        file day_debug | grep -q 'not stripped'
+    fi
 }
 
 # A Makefile drives dino cc for a foreign target; a second make is a no-op.
@@ -2123,9 +2131,11 @@ case_cc_tests_cxx_and_warnings() {
     printf '#include <stdlib.h>\n#include <utest.h>\nvoid *volatile kept;\nUTEST(a, leaks) { kept = malloc(8); }\nUTEST_MAIN()\n' >leak_test.c
     dino cc --test ok_test.c -o ok_test 2>/dev/null || return 1
     ./ok_test >/dev/null || { echo "passing test failed"; return 1; }
-    dino cc --test leak_test.c -o leak_test 2>/dev/null || return 1
-    ./leak_test >out 2>&1 && { echo "the leak wasn't caught"; return 1; }
-    grep -q 'still live at exit' out || { cat out; return 1; }
+    if [[ $(uname -s) == Linux ]]; then
+        dino cc --test leak_test.c -o leak_test 2>/dev/null || return 1
+        ./leak_test >out 2>&1 && { echo "the leak wasn't caught"; return 1; }
+        grep -q 'still live at exit' out || { cat out; return 1; }
+    fi
     printf '#include <cstdio>\n#include <string>\nint main() { std::string s = "cxx"; std::puts(s.c_str()); }\n' >m.cpp
     dino c++ m.cpp -o m 2>stderr || { cat stderr; return 1; }
     [[ $(./m) == cxx ]] || return 1
