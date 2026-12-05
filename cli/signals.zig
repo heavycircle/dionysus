@@ -39,6 +39,10 @@ const Posix = struct {
     var last: std.atomic.Value(u32) = .init(0);
     /// The last signal dino passed on, which the child's own children never got.
     var passed_on: std.atomic.Value(u32) = .init(0);
+    /// macOS: the controlling terminal, or -1 (see fromKernel).
+    var tty: std.atomic.Value(c_int) = .init(-1);
+    extern "c" fn tcgetpgrp(fd: c_int) sys.pid_t;
+    extern "c" fn getpgrp() sys.pid_t;
 
     old: [signals.len]sys.Sigaction = undefined,
     /// Ignored when dino started (nohup, `cmd &` in a shell without job
@@ -55,6 +59,7 @@ const Posix = struct {
         // init's, so that signalDescendants can find it. macOS has no such
         // thing, so there it stays behind.
         if (builtin.os.tag == .linux) _ = sys.prctl(@backingInt(sys.PR.SET_CHILD_SUBREAPER), 1, 0, 0, 0);
+        if (builtin.os.tag == .macos) tty.store(sys.open("/dev/tty", .{ .ACCMODE = .RDONLY, .CLOEXEC = true }), .release);
         var g: Posix = .{};
         const action: sys.Sigaction = .{
             .handler = .{ .sigaction = handle },
@@ -92,12 +97,20 @@ const Posix = struct {
             if (!ignored) _ = sys.sigaction(sig, old, null);
         }
         child.store(0, .release);
+        if (builtin.os.tag == .macos) {
+            const fd = tty.swap(-1, .acq_rel);
+            if (fd >= 0) _ = sys.close(fd);
+        }
     }
 
-    /// Linux marks what the kernel sends with a positive code; Darwin's codes
-    /// are positive for kill too, but only a process leaves its pid.
-    fn fromKernel(info: *const sys.siginfo_t) bool {
-        return if (builtin.os.tag == .linux) info.code > 0 else info.pid == 0;
+    /// Linux marks what the kernel sends with a positive code. Darwin's
+    /// siginfo can't tell, so there a terminal's signals (Ctrl-C, Ctrl-\, a
+    /// hangup; never SIGTERM) are taken to be its own while dino is in its
+    /// foreground process group, which the terminal signals as a whole.
+    fn fromKernel(sig: SIG, info: *const sys.siginfo_t) bool {
+        if (builtin.os.tag == .linux) return info.code > 0;
+        const fd = tty.load(.acquire);
+        return sig != SIG.TERM and fd >= 0 and tcgetpgrp(fd) == getpgrp();
     }
 
     fn handle(sig: SIG, info: *const sys.siginfo_t, _: ?*anyopaque) callconv(.c) void {
@@ -107,7 +120,7 @@ const Posix = struct {
         // hangup of a closed terminal. Those go to the whole foreground
         // process group, so a running child has it already; one not yet
         // started doesn't, and gets it from forwardTo like any other.
-        if (fromKernel(info) and pid != 0) return;
+        if (fromKernel(sig, info) and pid != 0) return;
         passed_on.store(@backingInt(sig), .release);
         if (pid == 0) {
             pending.store(@backingInt(sig), .release);
