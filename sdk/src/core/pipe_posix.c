@@ -96,6 +96,17 @@ int dino_pipe_write(dino_pipe_t pipe, const void *buf, size_t len)
     if (pipe == DINO_INVALID_PIPE || (len > 0 && !buf))
         return dino__fail(DINO_EINVAL);
 
+#ifdef __APPLE__
+    // Darwin raises the SIGPIPE on the process, not the writing thread, so no
+    // thread's mask stops it; F_SETNOSIGPIPE does, as SO_NOSIGPIPE does for
+    // sockets. It stays set, so a child sharing this end gets EPIPE too.
+    fcntl(TO_FD(pipe), F_SETNOSIGPIPE, 1);
+    ssize_t n;
+    do
+        n = write(TO_FD(pipe), buf, (size_t)dino__clamp_len(len));
+    while (n < 0 && errno == EINTR);
+    return n < 0 ? dino__fail_os() : (int)n;
+#else
     // A write to a pipe with no reader raises SIGPIPE, which would end the
     // process. Pipes have no MSG_NOSIGNAL, so block it in this thread for the
     // write and consume the one it caused, leaving the mask and disposition as
@@ -126,22 +137,14 @@ int dino_pipe_write(dino_pipe_t pipe, const void *buf, size_t len)
 
     if (n < 0 && errno == EPIPE && !already_pending)
     {
-#ifdef __APPLE__
-        // No sigtimedwait: sigwait returns at once for a signal that is
-        // pending, so check first.
-        sigset_t pending;
-        int      sig;
-        if (sigpending(&pending) == 0 && sigismember(&pending, SIGPIPE))
-            sigwait(&pipe_only, &sig);
-#else
         const struct timespec now = { 0, 0 };
         while (sigtimedwait(&pipe_only, NULL, &now) < 0 && errno == EINTR)
             ;
-#endif
     }
     if (!was_blocked)
         pthread_sigmask(SIG_SETMASK, &old, NULL);
     return n < 0 ? dino__fail(reason) : (int)n;
+#endif
 }
 
 // After POLLOUT a pipe has room for at least PIPE_BUF bytes, so a write that
