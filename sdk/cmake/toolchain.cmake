@@ -19,7 +19,8 @@ string(REGEX REPLACE "-.*" "" CMAKE_SYSTEM_PROCESSOR "${ZIG_TARGET}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     set(dino_native_names x86_64=AMD64 aarch64=ARM64)
 else()
-    set(dino_native_names x86=i686 arm=armv7l powerpc=ppc powerpc64=ppc64 powerpc64le=ppc64le)
+    set(dino_native_names x86=i686 arm=armv7l powerpc=ppc powerpc64=ppc64 powerpc64le=ppc64le
+        mipsel=mips mips64el=mips64)
 endif()
 foreach(dino_pair IN LISTS dino_native_names)
     string(REPLACE "=" ";" dino_pair "${dino_pair}")
@@ -39,6 +40,11 @@ unset(dino_zig_name)
 set(dino_target_flags "")
 if(ZIG_TARGET MATCHES "^x86-linux")
     set(dino_target_flags ";-mcpu=i686")
+endif()
+# n64 code is always position independent, so the -fno-PIC zig passes for
+# static executables is ignored with a warning, which -Werror makes fatal.
+if(ZIG_TARGET MATCHES "^mips64")
+    set(dino_target_flags ";-fPIC")
 endif()
 
 # MinGW hides two things musl always has. Without _FILE_OFFSET_BITS=64, off_t

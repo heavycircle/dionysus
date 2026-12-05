@@ -2,7 +2,7 @@
 
 `#include <dino/core/thread.h>` · `dino_core`
 
-Threads, mutexes and condition variables are plain **pthreads** on every target: musl's on Linux and winpthreads on Windows, which zig links statically with no flag. Write `pthread_create`, `pthread_mutex_lock`, `pthread_cond_wait`, `pthread_once` and C11 atomics as on Linux. They behave the same on all nine targets.
+Threads, mutexes and condition variables are plain **pthreads** on every target: musl's on Linux and winpthreads on Windows, which zig links statically with no flag. Write `pthread_create`, `pthread_mutex_lock`, `pthread_cond_wait`, `pthread_once` and C11 atomics as on Linux. They behave the same on all 13 targets.
 
 The SDK adds two things pthreads can't do the same way everywhere: a condition-variable wait with a timeout that follows the monotonic clock, and the calling thread's OS ID.
 

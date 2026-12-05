@@ -9,13 +9,14 @@ almost everything here: a removed or renamed name fails to build, and the error 
 
 ### Changes
 
-- **`--all` covers two more targets,** `ppc64` and `ppc64le`. `dino build --all` takes longer, and `dino test --all` fails up front on a machine that has `qemu-ppc` but not `qemu-ppc64` and `qemu-ppc64le`. Debian's and Ubuntu's `qemu-user` packages have all three; otherwise name the targets you want in place of `--all`.
+- **`--all` covers six more targets,** `mips`, `mips64`, `mips64el`, `mipsel`, `ppc64` and `ppc64le`. `dino build --all` takes longer, and `dino test --all` fails up front on a machine without their qemu emulators. Debian's and Ubuntu's `qemu-user` packages have them all; otherwise name the targets you want in place of `--all`.
 
 ### New
 
-| Area    | Added                                                                                                                                                   |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Targets | `ppc64` (`powerpc64-linux-musl`, big endian, ELFv2) and `ppc64le` (`powerpc64le-linux-musl`), run under qemu ([building](../guide/building.md#targets)) |
+| Area    | Added                                                                                                                                                                                                                                                                  |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Targets | `ppc64` (`powerpc64-linux-musl`, big endian, ELFv2) and `ppc64le` (`powerpc64le-linux-musl`), run under qemu ([building](../guide/building.md#targets))                                                                                                                |
+| Targets | `mips` and `mipsel` (`mips-linux-musleabi`, `mipsel-linux-musleabi`, soft float), `mips64` and `mips64el` (`mips64-linux-muslabi64`, `mips64el-linux-muslabi64`), run under qemu; no leak check on the two 64-bit ones ([testing](../guide/testing.md#the-leak-check)) |
 
 ## To 1.3
 
