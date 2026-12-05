@@ -5,7 +5,8 @@
 #   - every ```c block in docs/ that contains `int main(` or `UTEST_MAIN()` is a
 #     complete program (the latter a utest.h test, built with dino_test): it's
 #     built for each target and run (natively, under qemu-user or under wine),
-#     and must exit 0
+#     and must exit 0; one that includes mbedTLS, PSA or dino/util/tls.h or
+#     ascon.h links dino_crypto
 # Fragments without either aren't built, nor is a block that includes a local
 # file (`#include "..."`), which can't be complete on its own. Intended for the Docker image, which
 # has every runner:
@@ -109,6 +110,9 @@ fi
             echo "dino_test($p $p.c)"
         else
             echo "dino_executable($p $p.c)"
+        fi
+        if grep -qE '#include <(mbedtls/|psa/|dino/util/(tls|ascon)\.h)' "$proj/$p.c"; then
+            echo "target_link_libraries($p PRIVATE dino_crypto)"
         fi
     done
 } >"$proj/CMakeLists.txt"

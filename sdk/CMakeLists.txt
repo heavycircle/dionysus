@@ -156,6 +156,10 @@ foreach(target dino_core dino_libc dino_util dino_test_output dino_leakcheck din
     endif()
 endforeach()
 
+# TLS and crypto from sdk/vendor, compiled only into programs that link it.
+include(cmake/crypto.cmake)
+dino_crypto(dino_crypto WARNINGS ${dino_sdk_warnings})
+
 # With DINO_SDK_PREBUILT=1, `dino build` builds the SDK on its own, once per zig
 # version, target and build type, setting this to where the result goes
 # (cli/prebuilt.zig); prebuilt.cmake imports it from there. dino-prebuilt.cmake

@@ -94,6 +94,9 @@ else()
         IMPORTED_LOCATION "${_dino_lib}/libdino_util.a"
         INTERFACE_LINK_LIBRARIES dino_core)
     add_library(dino_testing INTERFACE)
+    # Not prebuilt: compiled here, and only when a program links it.
+    include("${CMAKE_CURRENT_LIST_DIR}/crypto.cmake")
+    dino_crypto(dino_crypto WARNINGS -Wno-everything -Wall -Wextra -Wno-error)
 
     set(DINO__SDK_DIR "${DINO_SDK_PATH}")
     if(WIN32)
