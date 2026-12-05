@@ -12,7 +12,8 @@
 # (DINO_SDK_PATH overrides it; set but empty, dino's built-in SDK is used, as
 # DINO_SDK_PREBUILT=1 needs). CFLAGS from the environment reaches
 # every compile (CI sets -Wall -Wextra -Werror). Examples are copied to a
-# scratch directory, so the source tree is never written.
+# scratch directory, so the source tree is never written. BUILD_ONLY=1 only
+# builds, for targets this host can't run (CI's macOS cross-build).
 set -uo pipefail
 
 src=${1:-examples}
@@ -66,6 +67,8 @@ for dir in "$src"/*/; do
             result="build output missing from the log"
         elif ! library_built_only_if_linked "$name" "$target"; then
             result="org_library built for a project that doesn't link it, or not for org_app"
+        elif [[ -n ${BUILD_ONLY:-} ]]; then
+            :
         elif [[ -z ${build_only[$name]:-} ]] &&
             ! timeout 120 dino run "$target" --no-build -C "$work/$name" >>"$log" 2>&1 </dev/null; then
             result="run failed"

@@ -302,3 +302,36 @@ jobs:
       - name: SDK tests on Windows
         shell: bash
         run: bash windows/windows.sh "windows/${{ matrix.target }}"
+
+  # macOS targets cross-compiled here, as users build them: the SDK tests, the
+  # examples, the docs' programs and the portability warnings, for both
+  # architectures. Nothing runs them yet; that needs a macOS runner (#191).
+  macos-build:
+    name: macos-cross-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-zig
+
+      - name: Build for macOS
+        env:
+          CFLAGS: -Wall -Wextra -Werror
+          BUILD_ONLY: 1
+        run: |
+          zig build
+          export PATH="$PWD/zig-out/bin:$PATH" DINO_SDK_PATH="$PWD/sdk"
+          targets=(aarch64-macos.15.0-none x86_64-macos.15.0-none)
+          cp -r sdk/tests "$RUNNER_TEMP/tests"
+          for target in "${targets[@]}"; do
+              # dino build leaves the dino_test() executables out.
+              dino build "$target" -C "$RUNNER_TEMP/tests"
+              cmake --build "$RUNNER_TEMP/tests/build/$target" --target dino_tests
+          done
+          tests/examples.sh "$PWD/examples" "${targets[@]}"
+          tests/docs.sh "${targets[@]}"
+          tests/warnings.sh "${targets[@]}"
