@@ -158,7 +158,11 @@ UTEST(libc, fsync_fails_at_once_on_a_pipe)
     EXPECT_EQ(1, (int)write(fds[1], "x", 1));
     errno = 0;
     EXPECT_EQ(-1, fsync(fds[1]));
+#ifdef __APPLE__ // ENOTSUP before macOS 26
+    EXPECT_TRUE(errno == EINVAL || errno == ENOTSUP);
+#else
     EXPECT_EQ(EINVAL, errno);
+#endif
     close(fds[0]);
     close(fds[1]);
 }

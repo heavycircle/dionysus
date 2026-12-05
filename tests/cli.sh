@@ -14,8 +14,20 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export DINO_SDK_PATH=$repo/sdk DINO_HOME=${DINO_HOME:-$work/home}
-# The cases grep plain output; case_color sets these itself.
-unset NO_COLOR CLICOLOR_FORCE
+# The cases grep plain output; case_color sets these itself. Some compile
+# code that warns on purpose, so CI's -Werror would fail them.
+unset NO_COLOR CLICOLOR_FORCE CFLAGS CXXFLAGS
+
+# The host's target and triple, which a command builds when it names none.
+host=$(dino targets | awk '$1 == "*" { print $2; exit }')
+host_triple=$(dino targets | awk '$1 == "*" { print $3; exit }')
+[[ -n $host && -n $host_triple ]] || { echo "no host target"; exit 1; }
+
+# Marks the case skipped: what it checks exists only on Linux (the leak
+# checker, valgrind, qemu-user, glibc, a child subreaper).
+linux_only() {
+    [[ $(uname -s) == Linux ]] || exit 77
+}
 
 # A fresh project in $work/<name>, without configuring it.
 project() {
@@ -48,7 +60,7 @@ case_sdk_switch() {
     dino build >/dev/null || return 1
     cp -r "$repo/sdk" "$work/sdk2"
     DINO_SDK_PATH=$work/sdk2 dino build >/dev/null || return 1
-    ! grep -rq "$repo/sdk/" build/x86_64/CMakeFiles/*/CMakeSystem.cmake
+    ! grep -rq "$repo/sdk/" "build/$host"/CMakeFiles/*/CMakeSystem.cmake
 }
 
 # A failed configure leaves no stamp that skips the next one: the release
@@ -61,7 +73,7 @@ endif()' >>CMakeLists.txt
     dino build >/dev/null || return 1
     dino build --debug >/dev/null 2>&1 && return 1
     dino build >/dev/null || return 1
-    grep -q '^CMAKE_BUILD_TYPE:STRING=Release$' build/x86_64/CMakeCache.txt
+    grep -q '^CMAKE_BUILD_TYPE:STRING=Release$' "build/$host/CMakeCache.txt"
 }
 
 # A build type given with `--` stays for run and test, without reconfiguring,
@@ -69,15 +81,15 @@ endif()' >>CMakeLists.txt
 case_build_type_kept() {
     project build_type
     dino build -- -DCMAKE_BUILD_TYPE=RelWithDebInfo >out 2>&1 || { cat out; return 1; }
-    grep -q 'x86_64 (.*, RelWithDebInfo)' out || { cat out; return 1; }
+    grep -q "$host (.*, RelWithDebInfo)" out || { cat out; return 1; }
     local cmd
     for cmd in 'run -v' 'test -v' 'build -v'; do
         eval "dino $cmd" >out 2>&1 || { cat out; return 1; }
         ! grep -q -- '-S .* -B ' out || { echo "dino $cmd reconfigured"; cat out; return 1; }
     done
-    grep -q '^CMAKE_BUILD_TYPE:STRING=RelWithDebInfo$' build/x86_64/CMakeCache.txt || return 1
+    grep -q '^CMAKE_BUILD_TYPE:STRING=RelWithDebInfo$' "build/$host/CMakeCache.txt" || return 1
     dino build --release >/dev/null || return 1
-    grep -q '^CMAKE_BUILD_TYPE:STRING=Release$' build/x86_64/CMakeCache.txt
+    grep -q '^CMAKE_BUILD_TYPE:STRING=Release$' "build/$host/CMakeCache.txt"
 }
 
 # `--` arguments reconfigure only when they change, and a command without
@@ -111,22 +123,22 @@ case_moved_project() {
 # A build dir configured with plain CMake isn't taken over: its cache stays.
 case_hand_configured_refused() {
     project hand_configured
-    cmake -S . -B build/x86_64 -DCMAKE_TOOLCHAIN_FILE="$DINO_SDK_PATH/cmake/toolchain.cmake" \
-        -DCMAKE_PROJECT_INCLUDE="$DINO_SDK_PATH/cmake/Dino.cmake" -DZIG_TARGET=x86_64-linux-musl \
+    cmake -S . -B "build/$host" -DCMAKE_TOOLCHAIN_FILE="$DINO_SDK_PATH/cmake/toolchain.cmake" \
+        -DCMAKE_PROJECT_INCLUDE="$DINO_SDK_PATH/cmake/Dino.cmake" -DZIG_TARGET="$host_triple" \
         -DMINE=kept >/dev/null || return 1
     dino build >out 2>&1 && { cat out; return 1; }
-    grep -q 'build/x86_64 was configured without dino' out || { cat out; return 1; }
-    grep -q '^MINE:UNINITIALIZED=kept$' build/x86_64/CMakeCache.txt || return 1
-    [[ ! -e build/x86_64/.cmake/api/v1/query ]]
+    grep -q "build/$host was configured without dino" out || { cat out; return 1; }
+    grep -q '^MINE:UNINITIALIZED=kept$' "build/$host/CMakeCache.txt" || return 1
+    [[ ! -e build/$host/.cmake/api/v1/query ]]
 }
 
 # What CMake generated, deleted by hand, comes back with the next build.
 case_generated_files_deleted() {
     project generated_deleted
     dino build >/dev/null || return 1
-    rm -r build/x86_64/.cmake/api/v1/reply
+    rm -r "build/$host/.cmake/api/v1/reply"
     dino run | grep -qx 'Hello from generated_deleted!' || return 1
-    rm build/x86_64/build.ninja build/x86_64/Makefile 2>/dev/null
+    rm "build/$host/build.ninja" "build/$host/Makefile" 2>/dev/null
     dino run | grep -qx 'Hello from generated_deleted!'
 }
 
@@ -168,7 +180,7 @@ case_clean_failed() {
     project clean_failed
     echo 'message(FATAL_ERROR "broken")' >>CMakeLists.txt
     dino build >/dev/null 2>&1 && return 1
-    [[ -d build/x86_64 ]] || return 1
+    [[ -d build/$host ]] || return 1
     dino clean >/dev/null || return 1
     [[ ! -e build ]]
 }
@@ -182,7 +194,7 @@ case_clean_paths() {
     [[ -d build ]] || { echo "removed a build/ that wasn't dino's"; return 1; }
     dino build >/dev/null 2>&1 || return 1
     dino clean >out 2>&1 || { cat out; return 1; }
-    grep -qx '    removed  build/x86_64' out || { cat out; return 1; }
+    grep -qx "    removed  build/$host" out || { cat out; return 1; }
     [[ ! -e build ]]
 }
 
@@ -192,7 +204,7 @@ case_verbose_quotes() {
     dino init --no-configure "$work/my dir/quoted" >/dev/null || return 1
     cd "$work/my dir/quoted" || return 1
     dino build -v >out 2>&1 || { cat out; return 1; }
-    grep -qF "\$ cmake -S '$work/my dir/quoted' -B build/x86_64" out || { grep -- '-S ' out; return 1; }
+    grep -qF "\$ cmake -S '$work/my dir/quoted' -B build/$host" out || { grep -- '-S ' out; return 1; }
 }
 
 # `dino run` finds an executable built outside the build directory.
@@ -229,14 +241,15 @@ case_no_build_before_first_build() {
     dino init "$work/unbuilt" >/dev/null 2>&1 || return 1
     cd "$work/unbuilt" || return 1
     dino run --no-build >out 2>&1 && { cat out; return 1; }
-    grep -q 'x86_64 has not been built yet; run .dino build x86_64.' out || { cat out; return 1; }
+    grep -q "$host has not been built yet; run .dino build $host." out || { cat out; return 1; }
 }
 
 # A target this host can't run is refused before anything is built.
 case_run_checks_runner_first() {
     project runner_first
-    local t
-    for t in aarch64-macos x86_64-linux-muslx32; do
+    local t foreign=aarch64-macos
+    [[ $(uname -s) == Darwin ]] && foreign=x86_64-linux-musl
+    for t in "$foreign" x86_64-linux-muslx32; do
         dino run "$t" >out 2>&1 && { cat out; return 1; }
         grep -q "$t binaries cannot be run on this host" out || { cat out; return 1; }
         ! grep -q '^==>' out || { echo "built before checking"; cat out; return 1; }
@@ -383,7 +396,7 @@ case_dash_c_from_elsewhere() {
     dino run -C dash_c --no-build 2>/dev/null | grep -qx 'Hello from dash_c!' || return 1
     dino test -C dash_c >out 2>&1 || { cat out; return 1; }
     dino clean -C dash_c >out 2>&1 || { cat out; return 1; }
-    [[ ! -e dash_c/build/x86_64 && ! -e build ]]
+    [[ ! -e dash_c/build/$host && ! -e build ]]
 }
 
 # A required tool that's missing makes doctor fail, and says which.
@@ -433,11 +446,11 @@ case_doctor_checks_zig() {
 case_tests_left_out_of_build() {
     project no_tests
     dino build >out 2>&1 || { cat out; return 1; }
-    [[ ! -e build/x86_64/test_main ]] || { echo "dino build built the test"; return 1; }
+    [[ ! -e build/$host/test_main ]] || { echo "dino build built the test"; return 1; }
     ! grep -q test_main out || { cat out; return 1; }
     grep -q 'tests/test_main.c' compile_commands.json || { echo "test source missing from compile_commands.json"; return 1; }
     dino test >out 2>&1 || { cat out; return 1; }
-    [[ -x build/x86_64/test_main ]] || return 1
+    [[ -x build/$host/test_main ]] || return 1
     dino build -v >out 2>&1 || { cat out; return 1; }
     ! grep -q -- '-S .* -B ' out || { echo "switching back reconfigured"; cat out; return 1; }
     dino clean >/dev/null
@@ -452,6 +465,7 @@ case_duplicate_targets() {
 
 # `dino clean memcheck` removes the build/memcheck of `dino test --memcheck`.
 case_clean_memcheck() {
+    linux_only
     project clean_memcheck
     dino test --memcheck >/dev/null || return 1
     dino clean memcheck >/dev/null || return 1
@@ -462,10 +476,8 @@ case_clean_memcheck() {
 # on the host's view.
 case_several_targets_export_the_host() {
     project several_compdb
-    local host=x86_64
-    [[ $(uname -m) == aarch64 ]] && host=arm64
     dino build arm "$host" >out 2>&1 || { cat out; return 1; }
-    grep -q "$(uname -m)-" compile_commands.json || { grep -o 'target=[^"]*' compile_commands.json | head -1; return 1; }
+    grep -q "target=${host_triple%%-*}-" compile_commands.json || { grep -o 'target=[^"]*' compile_commands.json | head -1; return 1; }
 }
 
 # Every entry in compile_commands.json can find utest.h, a program's too: a
@@ -483,6 +495,7 @@ case_compdb_finds_utest_everywhere() {
 # `dino test --memcheck` leaves the editor's compile_commands.json on the
 # normal build, not the glibc one valgrind needs.
 case_memcheck_keeps_compdb() {
+    linux_only
     project memcheck_compdb
     dino build >/dev/null 2>&1 || return 1
     grep -q 'x86_64-linux-musl' compile_commands.json || return 1
@@ -531,11 +544,7 @@ case_system_processor() {
 # built), even when that one fails to configure.
 case_compdb_one_target() {
     project compdb_one
-    local host=x86_64
-    [[ $(uname -m) == aarch64 ]] && host=arm64
-    echo 'if(ZIG_TARGET MATCHES "^(x86_64|aarch64)-linux")
-    message(FATAL_ERROR "not the host")
-endif()' >>CMakeLists.txt
+    printf 'if(ZIG_TARGET STREQUAL %s)\n    message(FATAL_ERROR "not the host")\nendif()\n' "$host_triple" >>CMakeLists.txt
     dino build ppc "$host" >/dev/null 2>&1 && return 1
     [[ ! -e compile_commands.json ]]
 }
@@ -626,7 +635,7 @@ case_prebuilt_shared() {
     project prebuilt_b
     prebuilt build -v >out 2>&1 || { cat out; return 1; }
     sdk_compiled out && { echo "the SDK was compiled again"; return 1; }
-    build/x86_64/prebuilt_b | grep -q 'Hello' || return 1
+    "build/$host/prebuilt_b" | grep -q 'Hello' || return 1
     rm -rf build
     DINO_SDK_PATH='' DINO_HOME=$work/prebuilt_home dino build -v >out 2>&1 || { cat out; return 1; }
     sdk_compiled out
@@ -669,7 +678,7 @@ case_crypto_only_when_linked() {
     rm -rf build
     prebuilt build -v >out 2>&1 || { cat out; return 1; }
     sdk_compiled out && { echo "the prebuilt SDK wasn't used"; return 1; }
-    [[ $(build/x86_64/crypto_linked) == "0b ba" ]]
+    [[ $("build/$host/crypto_linked") == "0b ba" ]]
 }
 
 # Debug and release are separate sets, built from their own flags: NDEBUG
@@ -688,13 +697,13 @@ int main(void)
 C
     prebuilt build >/dev/null 2>&1 || return 1
     local release debug
-    release=$(build/x86_64/prebuilt_modes)
+    release=$("build/$host/prebuilt_modes")
     prebuilt build --debug >/dev/null 2>&1 || return 1
-    debug=$(build/x86_64/prebuilt_modes)
+    debug=$("build/$host/prebuilt_modes")
     [[ $release != "$debug" ]] || { echo "both builds print '$release'"; return 1; }
     prebuilt build -v >out 2>&1 || { cat out; return 1; }
-    ! sdk_compiled out && [[ $(build/x86_64/prebuilt_modes) == "$release" ]] &&
-        [[ -d $(echo "$work"/prebuilt_home/sdk/*/lib/zig-*/x86_64-linux-musl-debug) ]]
+    ! sdk_compiled out && [[ $("build/$host/prebuilt_modes") == "$release" ]] &&
+        [[ -d $(echo "$work"/prebuilt_home/sdk/*/lib/zig-*/"$host_triple"-debug) ]]
 }
 
 # Flags that can't change the SDK's code, such as CI's, still use the set.
@@ -710,7 +719,7 @@ case_prebuilt_sweeps_leftovers() {
     project prebuilt_sweep
     prebuilt build >out 2>&1 || { cat out; return 1; }
     local set
-    set=$(find "$work/prebuilt_home" -type f -name dino-prebuilt.cmake -path '*x86_64-linux-musl*' | head -1)
+    set=$(find "$work/prebuilt_home" -type f -name dino-prebuilt.cmake -path "*$host_triple*" | head -1)
     local dir=${set%/*/*}
     mkdir -p "$dir/old.tmp-1" "$dir/new.tmp-2"
     touch -d '2 hours ago' "$dir/old.tmp-1"
@@ -765,7 +774,7 @@ case_prebuilt_parallel() {
     for i in "${pids[@]}"; do wait "$i" || failed=1; done
     ((failed == 0)) || { cat "$work"/prebuilt_par*/log; return 1; }
     lib=$(echo "$work"/prebuilt_par_home/sdk/*/lib/zig-*)
-    [[ $(ls "$lib") == x86_64-linux-musl-release ]] || { ls "$lib"; return 1; }
+    [[ $(ls "$lib") == "$host_triple-release" ]] || { ls "$lib"; return 1; }
 }
 
 # A set without its marker is reported and never linked; nor is it deleted,
@@ -775,7 +784,7 @@ case_prebuilt_incomplete() {
     export DINO_SDK_PATH='' DINO_HOME=$work/prebuilt_incomplete_home DINO_SDK_PREBUILT=1
     dino build >/dev/null 2>&1 || return 1
     local set
-    set=$(echo "$DINO_HOME"/sdk/*/lib/zig-*/x86_64-linux-musl-release)
+    set=$(echo "$DINO_HOME"/sdk/*/lib/zig-*/"$host_triple"-release)
     rm "$set/dino-prebuilt.cmake"
     rm -rf build
     dino build -v >out 2>&1 || { cat out; return 1; }
@@ -806,6 +815,7 @@ case_prebuilt_options() {
     prebuilt build -v -- -DDINO_NO_AUTO_RUNTIME=ON -DDINO_NO_PLATFORM_WARNINGS=ON >out 2>&1 || { cat out; return 1; }
     ! grep -q 'dino__runtime_auto' out || { echo "DINO_NO_AUTO_RUNTIME ignored"; return 1; }
     grep -q 'DINO_ALLOW_PLATFORM_CALLS' out || { echo "DINO_NO_PLATFORM_WARNINGS ignored"; return 1; }
+    [[ $(uname -s) == Linux ]] || return 0 # the leak check below is Linux's
     prebuilt test -v >out 2>&1 || { cat out; return 1; }
     grep -q 'wrap=malloc' out || { echo "no leak check"; return 1; }
     prebuilt test -v -- -DDINO_NO_LEAK_CHECK=ON >out 2>&1 || { cat out; return 1; }
@@ -814,6 +824,7 @@ case_prebuilt_options() {
 
 # The leak check works with the imported objects, a C++-only project included.
 case_prebuilt_leak_check() {
+    linux_only
     export DINO_SDK_PATH='' DINO_HOME=$work/prebuilt_home DINO_SDK_PREBUILT=1
     case_leak_check_allocators && case_leak_check_cxx_only
 }
@@ -822,6 +833,7 @@ case_prebuilt_leak_check() {
 # default Pentium 4. qemu-user doesn't enforce a CPU model's features, so the
 # compiler's own macros tell which CPU it built for.
 case_i386_builds_for_i686() {
+    linux_only
     project i386_cpu
     cat >src/main.c <<'C'
 #include <stdio.h>
@@ -848,6 +860,7 @@ C
 # A triple whose C library can't be linked statically (glibc here) builds
 # dynamically instead of failing CMake's compiler check.
 case_glibc_triple_links_dynamically() {
+    linux_only
     project glibc
     dino build x86_64-linux-gnu >out 2>&1 || { cat out; return 1; }
     file build/x86_64-linux-gnu/glibc | grep -q 'dynamically linked' || { file build/x86_64-linux-gnu/glibc; return 1; }
@@ -980,6 +993,8 @@ C
 # LTO (IPO) works for the SDK and the project's own static libraries: CMake
 # archives LTO objects with the compiler's archiver, which is zig's.
 case_lto_static_libraries() {
+    # zig links Mach-O with its own linker, which can't do LTO.
+    linux_only
     project lto
     sed -i 's/^project(/set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)\nproject(/' CMakeLists.txt
     cat >>CMakeLists.txt <<'CMAKE'
@@ -1099,7 +1114,7 @@ CMAKE
     printf 'int zig_path_lib(void) { return 2; }\n' >lib/lib.c
     local cmake_dir
     cmake_dir=$(dirname "$(command -v cmake)")
-    PATH=$cmake_dir:/usr/bin:/bin cmake --build build/x86_64 >out 2>&1 || { cat out; return 1; }
+    PATH=$cmake_dir:/usr/bin:/bin cmake --build "build/$host" >out 2>&1 || { cat out; return 1; }
 }
 
 # Names CMake or dino already use are refused before anything is written.
@@ -1114,7 +1129,8 @@ case_init_reserved_names() {
     done
     dino init --no-configure "$work/reserved/new/help"
     [[ $? == 2 && ! -e $work/reserved/new ]] || { echo "new dir created"; return 1; }
-    mkdir -p "$work/reserved/testing" && cd "$work/reserved/testing" && dino init --no-configure >/dev/null || return 1
+    # Apart from Testing: macOS's file system ignores case.
+    mkdir -p "$work/reserved_lower/testing" && cd "$work/reserved_lower/testing" && dino init --no-configure >/dev/null || return 1
     # A project that already exists keeps its name: init only adds to it.
     mkdir -p "$work/reserved/existing/test" && cd "$work/reserved/existing/test" || return 1
     echo 'project(mine C)' >CMakeLists.txt
@@ -1252,17 +1268,18 @@ int main(void)
 }
 C
     dino build >out 2>&1 || { cat out; return 1; }
-    build/x86_64/closed_stdio 0<&- 1>&- 2>&- || return 1
+    "build/$host/closed_stdio" 0<&- 1>&- 2>&- || return 1
     [[ $(cat result.txt) == '3 4' ]] || { echo "with the setup: $(cat result.txt)"; return 1; }
 
     dino build -- -DDINO_NO_AUTO_RUNTIME=ON >out 2>&1 || { cat out; return 1; }
-    build/x86_64/closed_stdio 0<&- 1>&- 2>&- || return 1
+    "build/$host/closed_stdio" 0<&- 1>&- 2>&- || return 1
     [[ $(cat result.txt) == '0 1' ]] || { echo "without the setup: $(cat result.txt)"; return 1; }
 }
 
 # Memory from every allocator entry point is counted: a block that is freed
 # leaves the count at zero, and one that isn't is reported.
 case_leak_check_allocators() {
+    linux_only
     project leak_allocators
     cat >tests/test_main.c <<'C'
 #define _GNU_SOURCE
@@ -1304,6 +1321,7 @@ C
 
 # What libc keeps for itself isn't reported, but a real leak next to it is.
 case_leak_check_libc_caches() {
+    linux_only
     project leak_caches
     cat >tests/test_main.c <<'C'
 #include <netdb.h>
@@ -1335,6 +1353,7 @@ C
 # More objects with destructors than fit in libc's first block of exit
 # handlers, and a locale, which libc++ and libc keep loaded.
 case_leak_check_cxx_statics() {
+    linux_only
     cxx_project leak_cxx_many
     cat >tests/test_main.cpp <<'CPP'
 #include <locale>
@@ -1529,6 +1548,7 @@ cxx_project() {
 # Memory a C++ global frees in its destructor isn't reported, since the
 # report runs after static destructors; a real leak still is.
 case_leak_check_cxx_global() {
+    linux_only
     cxx_project leak_cxx
     cat >tests/test_main.cpp <<'CPP'
 #include <cstdlib>
@@ -1557,6 +1577,7 @@ CPP
 # libc keeps what setenv and friends allocate for the environment; that isn't
 # reported, a real leak in the same test is.
 case_leak_check_setenv() {
+    linux_only
     project leak_setenv
     cat >tests/test_main.c <<'C'
 #include <stdlib.h>
@@ -1589,6 +1610,7 @@ C
 # A project with only CXX enabled gets dino_test() and its leak check: the
 # check is C, built in the SDK's directory, where C is enabled.
 case_leak_check_cxx_only() {
+    linux_only
     project leak_cxx_only
     sed -i 's/^project(leak_cxx_only C)$/project(leak_cxx_only CXX)/; s/\*\.c)/*.cpp)/; s|^dino_tests()$|dino_tests(tests/test_*.cpp)|' CMakeLists.txt
     mv src/main.c src/main.cpp
@@ -1699,6 +1721,7 @@ C
 # A signal sent to dino alone also ends what the program started. The program
 # dies of it and would otherwise leave its child running.
 case_signal_reaches_grandchildren() {
+    linux_only
     project grandchildren
     cat >src/main.c <<'C'
 #include <stdio.h>
@@ -1766,9 +1789,11 @@ case_run_ctrl_c() {
     project run_ctrl_c
     signal_program || return 1
     # Ctrl-C is typed once the program has written to out.
+    local pty=(script -qefc 'dino run --no-build' /dev/null)
+    [[ $(uname -s) == Darwin ]] && pty=(script -qe /dev/null dino run --no-build)
     # shellcheck disable=SC2094
     { wait_for_ready out && printf '\003' && sleep 2; } |
-        SHELL=/bin/bash timeout 20 script -qefc 'dino run --no-build' /dev/null >out
+        SHELL=/bin/bash timeout 20 "${pty[@]}" >out
     local code=$?
     cat out
     [[ $code == 7 ]] && grep -q 'got 1' out
@@ -1805,8 +1830,8 @@ case_single_file_run() {
     echo 'print(6)' >main.py
     [[ $(dino run <input.txt 2>/dev/null) == 6 ]] || { dino run <input.txt; return 1; }
     [[ $(dino run main.c <input.txt 2>/dev/null) == 6 ]] || return 1
-    [[ $(dino run x86_64 main.c --release <input.txt 2>/dev/null) == 6 ]] || return 1
-    [[ -x build/x86_64/main ]] || return 1
+    [[ $(dino run "$host" main.c --release <input.txt 2>/dev/null) == 6 ]] || return 1
+    [[ -x build/$host/main ]] || return 1
     grep -q '"file": ".*main.c"' compile_commands.json || { echo "main.c missing from compile_commands.json"; return 1; }
     [[ ! -e CMakeLists.txt ]] || return 1
     # Arguments after -- reach the program, its exit code comes back.
@@ -1843,7 +1868,7 @@ case_single_file_elsewhere() {
     sum_program day-01/main.c
     sum_program day-02/main.c
     [[ $(echo 4 | dino run day-01/main.c 2>/dev/null) == 4 ]] || return 1
-    [[ -x day-01/build/x86_64/main && ! -e build ]] || { echo "output not in day-01"; return 1; }
+    [[ -x day-01/build/$host/main && ! -e build ]] || { echo "output not in day-01"; return 1; }
     dino run -C day-01 day-01/main.c >/dev/null 2>&1
     [[ $? == 2 ]] || { echo "-C with a file isn't a usage error"; return 1; }
     dino build day-01/main.c day-02/main.c >/dev/null 2>&1
@@ -2069,9 +2094,11 @@ case_cc_makefile() {
     printf 'app: main.o add.o\n\t$(CC) $^ -o $@\n' >Makefile
     make -s CC='dino cc -target arm' >out 2>&1 || { cat out; return 1; }
     file app | grep -q 'ARM, EABI5' || { file app; return 1; }
-    local qemu
-    qemu=$(command -v qemu-arm || command -v qemu-arm-static) || { echo "no qemu-arm"; return 1; }
-    [[ $("$qemu" ./app) == 5 ]] || return 1
+    if [[ $(uname -s) == Linux ]]; then
+        local qemu
+        qemu=$(command -v qemu-arm || command -v qemu-arm-static) || { echo "no qemu-arm"; return 1; }
+        [[ $("$qemu" ./app) == 5 ]] || return 1
+    fi
     local again
     again=$(make CC='dino cc -target arm' 2>&1)
     [[ $again == *'up to date'* ]] || { echo "$again"; return 1; }
@@ -2208,8 +2235,12 @@ if ((${#cases[@]} == 0)); then
 fi
 failed=0
 for c in "${cases[@]}"; do
-    if (case_"$c") >"$work/log" 2>&1; then
+    (case_"$c") >"$work/log" 2>&1
+    rc=$?
+    if ((rc == 0)); then
         printf '%-24s ok\n' "$c"
+    elif ((rc == 77)); then
+        printf '%-24s skipped (Linux only)\n' "$c"
     else
         printf '%-24s FAILED\n' "$c"
         tail -n 20 "$work/log" | sed 's/^/    /'

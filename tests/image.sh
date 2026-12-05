@@ -46,16 +46,16 @@ else
 fi
 
 # Expanded by the container's sh. Every target is built; those it can run are
-# run and tested.
-skip=
-[[ $arch == arm64 ]] && skip='win32|win64'
+# run and tested. macOS targets run only on a Mac.
+skip='macos-*'
+[[ $arch == arm64 ]] && skip='macos-*|win32|win64'
 # shellcheck disable=SC2016
 project='set -e
     dino init app >/dev/null
     cd app
     dino build --all
     runnable=
-    for target in $(dino targets | sed -n "s/^[* ] \([a-z0-9]*\)  .*/\1/p"); do
+    for target in $(dino targets | sed -n "s/^[* ] \([a-z0-9_-]*\)  .*/\1/p"); do
         case "$target" in '"${skip:-none}"') continue ;; esac
         dino run "$target" --no-build
         runnable="$runnable $target"
