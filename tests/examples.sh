@@ -18,7 +18,7 @@ set -uo pipefail
 src=${1:-examples}
 shift || true
 targets=("$@")
-((${#targets[@]})) || targets=(arm arm64 i386 ppc ppc64 ppc64le win32 win64 x86_64)
+((${#targets[@]})) || targets=(arm arm64 i386 mips mips64 mips64el mipsel ppc ppc64 ppc64le win32 win64 x86_64)
 
 # Failures tracked in issues. Remove an entry once it's fixed; an unexpected
 # pass fails the run so this list can't go stale.

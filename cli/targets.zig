@@ -24,6 +24,10 @@ pub const known = [_]Target{
     .{ .name = "arm", .triple = "arm-linux-musleabihf", .description = "ARMv7-A 32-bit, hard float", .arch = .arm, .os = .linux },
     .{ .name = "arm64", .triple = "aarch64-linux-musl", .description = "ARM 64-bit", .arch = .aarch64, .os = .linux },
     .{ .name = "i386", .triple = "x86-linux-musl", .description = "Intel x86 32-bit, i686", .arch = .x86, .os = .linux },
+    .{ .name = "mips", .triple = "mips-linux-musleabi", .description = "MIPS 32-bit, big endian, soft float", .arch = .mips, .os = .linux },
+    .{ .name = "mips64", .triple = "mips64-linux-muslabi64", .description = "MIPS 64-bit, big endian, n64", .arch = .mips64, .os = .linux },
+    .{ .name = "mips64el", .triple = "mips64el-linux-muslabi64", .description = "MIPS 64-bit, little endian, n64", .arch = .mips64el, .os = .linux },
+    .{ .name = "mipsel", .triple = "mipsel-linux-musleabi", .description = "MIPS 32-bit, little endian, soft float", .arch = .mipsel, .os = .linux },
     .{ .name = "ppc", .triple = "powerpc-linux-musleabihf", .description = "PowerPC 32-bit, big endian", .arch = .powerpc, .os = .linux },
     .{ .name = "ppc64", .triple = "powerpc64-linux-musl", .description = "PowerPC 64-bit, big endian, ELFv2", .arch = .powerpc64, .os = .linux },
     .{ .name = "ppc64le", .triple = "powerpc64le-linux-musl", .description = "PowerPC 64-bit, little endian, POWER8", .arch = .powerpc64le, .os = .linux },
@@ -218,6 +222,7 @@ test "host target" {
     try std.testing.expect(hostFor(.macos, .aarch64) == null);
     try std.testing.expectEqualStrings("win64", hostFor(.windows, .aarch64).?.name);
     try std.testing.expectEqualStrings("ppc64le", hostFor(.linux, .powerpc64le).?.name);
+    try std.testing.expectEqualStrings("mips64el", hostFor(.linux, .mips64el).?.name);
 }
 
 test "runner selection" {
@@ -233,6 +238,10 @@ test "runner selection" {
     try std.testing.expectEqualStrings("qemu-ppc64", r.of("ppc64", .linux, .x86_64).qemu);
     try std.testing.expectEqualStrings("qemu-ppc64le", r.of("ppc64le", .linux, .x86_64).qemu);
     try std.testing.expectEqual(Runner.native, r.of("ppc64le", .linux, .powerpc64le));
+    try std.testing.expectEqualStrings("qemu-mips", r.of("mips", .linux, .x86_64).qemu);
+    try std.testing.expectEqualStrings("qemu-mipsel", r.of("mipsel", .linux, .x86_64).qemu);
+    try std.testing.expectEqualStrings("qemu-mips64", r.of("mips64", .linux, .x86_64).qemu);
+    try std.testing.expectEqualStrings("qemu-mips64el", r.of("mips64el", .linux, .x86_64).qemu);
     try std.testing.expectEqual(Runner.wine, r.of("win64", .linux, .x86_64));
     try std.testing.expectEqual(Runner.native, r.of("win32", .windows, .x86_64));
     try std.testing.expectEqual(Runner.unsupported, r.of("x86_64", .macos, .aarch64));

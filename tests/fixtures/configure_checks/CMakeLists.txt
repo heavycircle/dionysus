@@ -12,7 +12,7 @@ check_function_exists(fork HAVE_FORK)
 check_include_file(windows.h HAVE_WINDOWS_H)
 check_type_size("void *" POINTER_BYTES)
 
-if(ZIG_TARGET MATCHES "^(x86|arm|powerpc)-")
+if(ZIG_TARGET MATCHES "^(x86|arm|powerpc|mips|mipsel)-")
     set(expected_pointer 4)
 else()
     set(expected_pointer 8)

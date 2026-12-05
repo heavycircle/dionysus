@@ -99,10 +99,13 @@ add_library(dino_test_output OBJECT testing/unbuffered.c)
 # --wrap needs the static libc of the Linux targets: zig cc doesn't pass it to
 # lld-link, and the Windows CRT allocates inside a DLL anyway. A dynamic libc
 # (DINO_DYNAMIC) allocates inside a shared object too: what it allocates isn't
-# counted and what the program then frees is.
+# counted and what the program then frees is. On mips64, lld's --wrap also
+# redirects libc's references to its own functions, and an n64 function finds
+# its GOT through its own symbol: the real setenv would use __wrap_setenv's.
 option(DINO_NO_LEAK_CHECK "Don't link the allocation counter into dino_test() executables" OFF)
 set(DINO__LEAK_CHECK_OBJECTS "")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DINO_DYNAMIC AND NOT DINO_NO_LEAK_CHECK)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT DINO_DYNAMIC AND NOT DINO_NO_LEAK_CHECK
+    AND NOT ZIG_TARGET MATCHES "^mips64")
     add_library(dino_leakcheck OBJECT testing/leakcheck.c)
     set(DINO__LEAK_CHECK_OBJECTS $<TARGET_OBJECTS:dino_leakcheck>)
 endif()
