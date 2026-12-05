@@ -17,3 +17,9 @@ endforeach()
 
 set(CMAKE_EXE_LINKER_FLAGS_RELEASE_INIT "-s -Wl,--gc-sections")
 set(CMAKE_EXE_LINKER_FLAGS_MINSIZEREL_INIT "-s -Wl,--gc-sections")
+
+if(ZIG_TARGET MATCHES "^mips")
+    foreach(config RELEASE MINSIZEREL)
+        string(APPEND CMAKE_EXE_LINKER_FLAGS_${config}_INIT " -Wl,-T,\"${CMAKE_CURRENT_LIST_DIR}/discard-pdr.ld\"")
+    endforeach()
+endif()
