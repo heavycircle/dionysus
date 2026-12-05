@@ -89,8 +89,16 @@ static inline dino_socket_t bound_socket(int domain, int type, const char *ip, i
 // it, but not listening. Close *holder when done; -1 on failure.
 static inline int refusing_port(dino_socket_t *holder)
 {
-    *holder = bound_socket(AF_INET, SOCK_STREAM, "127.0.0.1", 0);
-    return *holder == DINO_INVALID_SOCKET ? -1 : local_port(*holder);
+    *holder  = bound_socket(AF_INET, SOCK_STREAM, "127.0.0.1", 0);
+    int port = *holder == DINO_INVALID_SOCKET ? -1 : local_port(*holder);
+#ifdef __APPLE__
+    // BSD drops a SYN to a socket that's bound but not listening, so the
+    // connect times out; only a free port refuses.
+    // shortcut: another process may take the port meanwhile; fine for tests.
+    dino_socket_close(*holder);
+    *holder = DINO_INVALID_SOCKET;
+#endif
+    return port;
 }
 
 // Whether ::1 can be bound: not in a container or VM with IPv6 turned off.

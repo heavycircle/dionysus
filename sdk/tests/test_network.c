@@ -9,6 +9,7 @@
 
 #include <netdb.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -480,6 +481,9 @@ UTEST(network, accepted_sockets_are_blocking)
     ASSERT_EQ(0, dino_socket_set_nonblocking(p.server, 1));
     p.client = dino_socket_create(AF_INET, SOCK_STREAM, 0);
     ASSERT_EQ(0, connect_to(p.client, "127.0.0.1", local_port(p.server)));
+    // macOS's connect can return before the server side is ready to accept.
+    struct pollfd pending = { p.server, POLLIN, 0 };
+    ASSERT_EQ(1, poll(&pending, 1, 5000));
     p.peer = dino_socket_accept(p.server, NULL, NULL);
     ASSERT_NE(DINO_INVALID_SOCKET, p.peer);
 
