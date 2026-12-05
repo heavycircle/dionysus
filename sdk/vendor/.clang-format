@@ -1,0 +1,3 @@
+# Vendored code stays byte-identical to upstream (scripts/vendor-crypto.sh).
+DisableFormat: true
+SortIncludes: Never
