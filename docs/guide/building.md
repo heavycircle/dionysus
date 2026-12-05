@@ -25,6 +25,8 @@ dino targets
   arm64    aarch64-linux-musl         qemu-aarch64   ARM 64-bit
   i386     x86-linux-musl             native         Intel x86 32-bit, i686
   ppc      powerpc-linux-musleabihf   qemu-ppc       PowerPC 32-bit, big endian
+  ppc64    powerpc64-linux-musl       qemu-ppc64     PowerPC 64-bit, big endian, ELFv2
+  ppc64le  powerpc64le-linux-musl     qemu-ppc64le   PowerPC 64-bit, little endian, POWER8
   win32    x86-windows-gnu            wine           Windows PE32 (x86)
   win64    x86_64-windows-gnu         wine           Windows PE32+ (x86_64)
 * x86_64   x86_64-linux-musl          native         AMD64
@@ -36,8 +38,9 @@ dino targets
 - **Names** are matched in any case, and `aarch64`, `amd64` and `i686` work for `arm64`, `x86_64` and `i386`.
 - **`--all`** builds every named target. It can't be combined with explicit targets. `dino test --all` skips the tests of a target this host can never run (Linux targets on a Windows host, `arm` on an ARM64 machine without 32-bit support) and says so in the summary; a runner that is only missing (qemu, wine) fails up front, since installing it fixes that.
 - **CPUs:** each target builds for zig's baseline CPU of its architecture, except `i386`, which builds for the i686 (Pentium Pro and later, no SSE2 needed) as Debian's and Ubuntu's i386 ports do. Older or newer CPUs: `CFLAGS=-mcpu=i486`, `-mcpu=native` and so on, which also reach the link.
+- **`ppc64` uses the ELFv2 ABI,** as musl does on every 64-bit PowerPC. Its programs are static, so they run on any big-endian ppc64 Linux kernel, including distributions whose own userland is ELFv1 (Debian's ppc64 port, older RHEL); what they can't do is load that userland's ELFv1 shared libraries. `ppc64le` is ELFv2 everywhere, and its baseline CPU is the POWER8.
 - **Other Zig targets:** any Zig target triple works in place of a name, e.g.
-  `dino build riscv64-linux-musl`. musl and MinGW triples (`*-linux-musl*`, `*-windows-gnu`) link statically, as the named targets do; any other C library (`x86_64-linux-gnu`, macOS, the BSDs) can't be linked statically, so those link dynamically. Only the seven named targets are tested, and the SDK is only written for Linux and Windows.
+  `dino build riscv64-linux-musl`. musl and MinGW triples (`*-linux-musl*`, `*-windows-gnu`) link statically, as the named targets do; any other C library (`x86_64-linux-gnu`, macOS, the BSDs) can't be linked statically, so those link dynamically. Only the nine named targets are tested, and the SDK is only written for Linux and Windows.
 - **Failures:** a target that fails to build doesn't stop the others. The summary at the end lists
   each target, and the command exits non-zero if any of them failed.
 

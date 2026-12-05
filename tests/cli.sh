@@ -519,7 +519,7 @@ case_system_processor() {
     # shellcheck disable=SC2016 # for CMake to expand
     echo 'message(STATUS "processor: ${CMAKE_SYSTEM_PROCESSOR}")' >>CMakeLists.txt
     local t want
-    for t in x86_64:x86_64 i386:i686 arm:armv7l arm64:aarch64 ppc:ppc win32:x86 win64:AMD64; do
+    for t in x86_64:x86_64 i386:i686 arm:armv7l arm64:aarch64 ppc:ppc ppc64:ppc64 ppc64le:ppc64le win32:x86 win64:AMD64; do
         want=${t#*:}
         t=${t%%:*}
         dino build -v "$t" >out 2>&1 || { cat out; return 1; }

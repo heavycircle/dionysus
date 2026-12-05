@@ -19,7 +19,7 @@ set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 targets=("$@")
-((${#targets[@]})) || targets=(arm arm64 i386 ppc win32 win64 x86_64)
+((${#targets[@]})) || targets=(arm arm64 i386 ppc ppc64 ppc64le win32 win64 x86_64)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

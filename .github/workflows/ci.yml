@@ -123,6 +123,8 @@ jobs:
           - { target: arm64, runner: native, os: ubuntu-24.04-arm }
           - { target: i386, runner: native, os: ubuntu-24.04 }
           - { target: ppc, runner: qemu, os: ubuntu-24.04 }
+          - { target: ppc64, runner: qemu, os: ubuntu-24.04 }
+          - { target: ppc64le, runner: qemu, os: ubuntu-24.04 }
           - { target: win32, runner: wine, os: ubuntu-24.04 }
           - { target: win64, runner: wine, os: ubuntu-24.04 }
           - { target: x86_64, runner: native, os: ubuntu-24.04 }
