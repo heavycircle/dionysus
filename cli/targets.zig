@@ -24,6 +24,10 @@ pub const known = [_]Target{
     .{ .name = "arm", .triple = "arm-linux-musleabihf", .description = "ARMv7-A 32-bit, hard float", .arch = .arm, .os = .linux },
     .{ .name = "arm64", .triple = "aarch64-linux-musl", .description = "ARM 64-bit", .arch = .aarch64, .os = .linux },
     .{ .name = "i386", .triple = "x86-linux-musl", .description = "Intel x86 32-bit, i686", .arch = .x86, .os = .linux },
+    // The version is pinned, not left to zig's default, so a zig upgrade that
+    // raises zig's minimum can't raise dino's unnoticed. It is zig's minimum.
+    .{ .name = "macos-arm64", .triple = "aarch64-macos.15.0-none", .description = "macOS 15+, Apple silicon", .arch = .aarch64, .os = .macos },
+    .{ .name = "macos-x86_64", .triple = "x86_64-macos.15.0-none", .description = "macOS 15+, Intel (or Rosetta)", .arch = .x86_64, .os = .macos },
     .{ .name = "mips", .triple = "mips-linux-musleabi", .description = "MIPS 32-bit, big endian, soft float", .arch = .mips, .os = .linux },
     .{ .name = "mips64", .triple = "mips64-linux-muslabi64", .description = "MIPS 64-bit, big endian, n64", .arch = .mips64, .os = .linux },
     .{ .name = "mips64el", .triple = "mips64el-linux-muslabi64", .description = "MIPS 64-bit, little endian, n64", .arch = .mips64el, .os = .linux },
@@ -157,6 +161,9 @@ fn runnerOn(t: Target, host_os: Os, host_arch: Arch, host_aarch32: bool) Runner 
     // x32 needs a kernel option that distributions leave off, and qemu has no
     // user-mode emulator for it.
     if (t.abi) |abi| if (abi == .gnux32 or abi == .muslx32) return .unsupported;
+    // Homebrew's wine on a Mac runs 64-bit Windows programs, through Rosetta on
+    // Apple silicon.
+    if (t.os == .windows and host_os == .macos) return if (t.arch == .x86_64) .wine else .unsupported;
     if (t.os == .windows and (host_os == .windows or host_os == .linux)) {
         // wine runs Windows programs for the machine's own architecture.
         const runs = t.arch == host_arch or (host_arch == .x86_64 and t.arch == .x86) or
@@ -168,6 +175,8 @@ fn runnerOn(t: Target, host_os: Os, host_arch: Arch, host_aarch32: bool) Runner 
     if (t.arch == host_arch) return .native;
     // 64-bit x86 kernels run 32-bit binaries directly.
     if (host_arch == .x86_64 and t.arch == .x86) return .native;
+    // Rosetta runs x86_64 programs on Apple silicon (doctor checks it's installed).
+    if (host_os == .macos and host_arch == .aarch64 and t.arch == .x86_64) return .native;
     if (host_arch == .aarch64 and t.arch == .arm and host_os == .linux and host_aarch32) return .native;
     if (t.os == .linux) return .{ .qemu = qemuName(t.arch) orelse return .unsupported };
     return .unsupported;
@@ -206,6 +215,7 @@ test "resolve known names and triples" {
     try std.testing.expectEqualStrings("arm64", (try resolve("ARM64")).name);
     try std.testing.expectEqualStrings("x86_64", (try resolve("AMD64")).name);
     try std.testing.expectEqualStrings("i386", (try resolve("i686")).name);
+    try std.testing.expectEqualStrings("macos-x86_64", (try resolve("x86_64-macos.15.0-none")).name);
     try std.testing.expectEqualStrings("win64", (try resolve("Win64")).name);
 }
 
@@ -219,7 +229,8 @@ test "resolve custom triple" {
 test "host target" {
     try std.testing.expectEqualStrings("x86_64", hostFor(.linux, .x86_64).?.name);
     try std.testing.expectEqualStrings("win64", hostFor(.windows, .x86_64).?.name);
-    try std.testing.expect(hostFor(.macos, .aarch64) == null);
+    try std.testing.expectEqualStrings("macos-arm64", hostFor(.macos, .aarch64).?.name);
+    try std.testing.expectEqualStrings("macos-x86_64", hostFor(.macos, .x86_64).?.name);
     try std.testing.expectEqualStrings("win64", hostFor(.windows, .aarch64).?.name);
     try std.testing.expectEqualStrings("ppc64le", hostFor(.linux, .powerpc64le).?.name);
     try std.testing.expectEqualStrings("mips64el", hostFor(.linux, .mips64el).?.name);
@@ -245,6 +256,13 @@ test "runner selection" {
     try std.testing.expectEqual(Runner.wine, r.of("win64", .linux, .x86_64));
     try std.testing.expectEqual(Runner.native, r.of("win32", .windows, .x86_64));
     try std.testing.expectEqual(Runner.unsupported, r.of("x86_64", .macos, .aarch64));
+    try std.testing.expectEqual(Runner.native, r.of("macos-arm64", .macos, .aarch64));
+    try std.testing.expectEqual(Runner.native, r.of("macos-x86_64", .macos, .aarch64));
+    try std.testing.expectEqual(Runner.native, r.of("macos-x86_64", .macos, .x86_64));
+    try std.testing.expectEqual(Runner.unsupported, r.of("macos-arm64", .macos, .x86_64));
+    try std.testing.expectEqual(Runner.unsupported, r.of("macos-arm64", .linux, .aarch64));
+    try std.testing.expectEqual(Runner.wine, r.of("win64", .macos, .aarch64));
+    try std.testing.expectEqual(Runner.unsupported, r.of("win32", .macos, .x86_64));
     try std.testing.expectEqual(Runner.native, r.of("arm", .linux, .aarch64));
     try std.testing.expectEqualStrings("qemu-arm", runnerOn(try resolve("arm"), .linux, .aarch64, false).qemu);
     try std.testing.expectEqual(Runner.unsupported, r.of("x86_64-linux-muslx32", .linux, .x86_64));

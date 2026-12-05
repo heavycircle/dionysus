@@ -20,10 +20,10 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         return ctx.usage("unknown argument '{s}'\n\n{s}", .{ arg, usage });
     }
     const host = targets.host();
-    ctx.print("  {s:<8} {s:<26} {s:<14} {s}\n", .{ "NAME", "ZIG TARGET", "RUNS VIA", "DESCRIPTION" });
+    ctx.print("  {s:<12} {s:<26} {s:<14} {s}\n", .{ "NAME", "ZIG TARGET", "RUNS VIA", "DESCRIPTION" });
     for (targets.known) |t| {
         const is_host = if (host) |h| std.mem.eql(u8, h.name, t.name) else false;
-        ctx.print("{s} {s:<8} {s:<26} {s:<14} {s}\n", .{
+        ctx.print("{s} {s:<12} {s:<26} {s:<14} {s}\n", .{
             if (is_host) "*" else " ",
             t.name,
             t.triple,
