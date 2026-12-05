@@ -18,7 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/heavycircle/dionysus" alt="MIT license"></a>
 </p>
 
-Write C once and get tiny, fully static executables for Linux and Windows on five architectures, from any machine, with one command:
+Write C once and get tiny, fully static executables for Linux and Windows on x86, ARM, PowerPC and MIPS, from any machine, with one command:
 
 ```sh
 dino init hello && cd hello
@@ -29,6 +29,10 @@ dino build --all
 build/arm/hello (7.5 KiB)
 build/arm64/hello (7.5 KiB)
 build/i386/hello (5.8 KiB)
+build/mips/hello (9.8 KiB)
+build/mips64/hello (12.5 KiB)
+build/mips64el/hello (12.5 KiB)
+build/mipsel/hello (9.8 KiB)
 build/ppc/hello (9.3 KiB)
 build/ppc64/hello (11.8 KiB)
 build/ppc64le/hello (11.8 KiB)
@@ -44,17 +48,19 @@ Dionysus is two things:
 - **The `dino_*` SDK**, a small C portability layer over the places where Linux and Windows disagree: sockets, `poll`/`select`, threads, mutexes, large files and process startup. Code written against it builds unchanged for every target.
 - **`dino`**, a single executable that carries the SDK and a CMake toolchain built on `zig cc`. Projects are ordinary CMake projects; `dino` cross-compiles them, and runs the results through qemu-user or wine when the target isn't the host.
 
-| Target   | Triple                 |     | Target    | Triple                     |
-| -------- | ---------------------- | --- | --------- | -------------------------- |
-| `x86_64` | `x86_64-linux-musl`    |     | `ppc`     | `powerpc-linux-musleabihf` |
-| `i386`   | `x86-linux-musl`       |     | `win64`   | `x86_64-windows-gnu`       |
-| `arm64`  | `aarch64-linux-musl`   |     | `win32`   | `x86-windows-gnu`          |
-| `arm`    | `arm-linux-musleabihf` |     | `ppc64`   | `powerpc64-linux-musl`     |
-|          |                        |     | `ppc64le` | `powerpc64le-linux-musl`   |
+| Target   | Triple                 |     | Target     | Triple                     |
+| -------- | ---------------------- | --- | ---------- | -------------------------- |
+| `x86_64` | `x86_64-linux-musl`    |     | `ppc`      | `powerpc-linux-musleabihf` |
+| `i386`   | `x86-linux-musl`       |     | `ppc64`    | `powerpc64-linux-musl`     |
+| `arm64`  | `aarch64-linux-musl`   |     | `ppc64le`  | `powerpc64le-linux-musl`   |
+| `arm`    | `arm-linux-musleabihf` |     | `mips`     | `mips-linux-musleabi`      |
+| `win64`  | `x86_64-windows-gnu`   |     | `mipsel`   | `mipsel-linux-musleabi`    |
+| `win32`  | `x86-windows-gnu`      |     | `mips64`   | `mips64-linux-muslabi64`   |
+|          |                        |     | `mips64el` | `mips64el-linux-muslabi64` |
 
 ## Status
 
-Stable since 1.0. The `dino` commands, the CMake functions and the SDK's API follow [semantic versioning](https://semver.org): a 1.x release never breaks a project that builds with an earlier 1.x. The toolchain, the `dino` tool and the SDK work on all nine targets, including sockets, timing, processes, pipes and an epoll/IOCP event loop. What comes next (more targets, macOS and more of the SDK) is on the [v2.0 roadmap](https://github.com/heavycircle/dionysus/milestone/2).
+Stable since 1.0. The `dino` commands, the CMake functions and the SDK's API follow [semantic versioning](https://semver.org): a 1.x release never breaks a project that builds with an earlier 1.x. The toolchain, the `dino` tool and the SDK work on all 13 targets, including sockets, timing, processes, pipes and an epoll/IOCP event loop. What comes next (more targets, macOS and more of the SDK) is on the [v2.0 roadmap](https://github.com/heavycircle/dionysus/milestone/2).
 
 ## Getting dino
 

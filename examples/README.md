@@ -9,7 +9,7 @@ dino build --all -C examples/network_example  # build for every target
 dino run arm64 -C examples/io_example         # run a foreign target under qemu/wine
 ```
 
-Every example runs without arguments. `tests/examples.sh`, and so CI, builds each one for all nine
+Every example runs without arguments. `tests/examples.sh`, and so CI, builds each one for all 13
 targets and runs it that way; the socket examples check every step and exit nonzero on failure.
 
 | **Category** | **Location**                                             | **SDK header**                          | **Description**                                                                                                                                                                                                                                                              |

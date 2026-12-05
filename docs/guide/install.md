@@ -39,11 +39,11 @@ package CMake and Ninja (`apt install cmake ninja-build`).
 
 To run binaries for other targets, `dino run` and `dino test` also need:
 
-| Runner                                                               | For                                                      | Package (Debian/Ubuntu)                                                     |
-| -------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `qemu-arm`, `qemu-aarch64`, `qemu-ppc`, `qemu-ppc64`, `qemu-ppc64le` | the `arm`, `arm64`, `ppc`, `ppc64` and `ppc64le` targets | `qemu-user` (or `qemu-user-static`)                                         |
-| `wine`                                                               | `win64`; `win32` also needs 32-bit wine                  | `wine`, plus `wine32:i386` for win32 (after `dpkg --add-architecture i386`) |
-| `valgrind`                                                           | `dino test --memcheck`                                   | `valgrind`                                                                  |
+| Runner                                                                                                                           | For                                        | Package (Debian/Ubuntu)                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------- |
+| `qemu-arm`, `qemu-aarch64`, `qemu-mips`, `qemu-mips64`, `qemu-mips64el`, `qemu-mipsel`, `qemu-ppc`, `qemu-ppc64`, `qemu-ppc64le` | every Linux target but `i386` and `x86_64` | `qemu-user` (or `qemu-user-static`)                                         |
+| `wine`                                                                                                                           | `win64`; `win32` also needs 32-bit wine    | `wine`, plus `wine32:i386` for win32 (after `dpkg --add-architecture i386`) |
+| `valgrind`                                                                                                                       | `dino test --memcheck`                     | `valgrind`                                                                  |
 
 None of these are needed just to _build_ for those targets.
 
@@ -112,6 +112,10 @@ Runners for `dino run` and `dino test` (optional):
   [ ok ] arm        /usr/bin/qemu-arm
   [ ok ] arm64      /usr/bin/qemu-aarch64
   [ ok ] i386       native
+  [ ok ] mips       /usr/bin/qemu-mips
+  [ ok ] mips64     /usr/bin/qemu-mips64
+  [ ok ] mips64el   /usr/bin/qemu-mips64el
+  [ ok ] mipsel     /usr/bin/qemu-mipsel
   [ ok ] ppc        /usr/bin/qemu-ppc
   [ ok ] ppc64      /usr/bin/qemu-ppc64
   [ ok ] ppc64le    /usr/bin/qemu-ppc64le

@@ -142,7 +142,7 @@ A library is also an ordinary dino project, so test it the same way as any other
 
 ```sh
 dino test -C /opt/acme/acme_log            # host
-dino test --all -C /opt/acme/acme_log      # all 9 targets, under qemu-user and wine
+dino test --all -C /opt/acme/acme_log      # all 13 targets, under qemu-user and wine
 dino test --memcheck -C /opt/acme/acme_log # under valgrind
 ```
 

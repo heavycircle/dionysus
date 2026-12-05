@@ -1,7 +1,7 @@
 # The dino SDK
 
 The `dino_*` API is a small C portability layer over the places where Linux (musl) and Windows
-(MinGW-w64) disagree. Code written against it builds and behaves the same on all nine targets.
+(MinGW-w64) disagree. Code written against it builds and behaves the same on all 13 targets.
 Everywhere else (strings, memory, `printf`, files through `stdio.h`) you use the C library as
 usual; [dino vs libc](libc.md) says which is which.
 
