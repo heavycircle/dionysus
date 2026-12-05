@@ -21,11 +21,12 @@ add_library(dino_core STATIC
 # Modules that differ by platform: <module>_win32.c or <module>_posix.c is built,
 # next to the shared <module>.c if it has one. Both halves must exist, checked
 # here on every platform, so a module missing its Windows half fails a Linux
-# configure too instead of only the Windows build.
+# configure too instead of only the Windows build. The event loop is the
+# exception: its POSIX half is a kernel queue, epoll on Linux and kqueue on
+# macOS, so it has one file per queue (event_epoll.c, event_kqueue.c).
 set(DINO_PLATFORM_MODULES
     cond
     error
-    event
     fs
     mutex
     network
@@ -47,6 +48,13 @@ foreach(module ${DINO_PLATFORM_MODULES})
     endforeach()
     target_sources(dino_core PRIVATE "src/core/${module}_${DINO_PLATFORM}.c")
 endforeach()
+if(WIN32)
+    target_sources(dino_core PRIVATE src/core/event_win32.c)
+elseif(APPLE)
+    target_sources(dino_core PRIVATE src/core/event_kqueue.c)
+else()
+    target_sources(dino_core PRIVATE src/core/event_epoll.c)
+endif()
 
 configure_file(cmake/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/include/dino/version.h" @ONLY)
 target_include_directories(dino_core PUBLIC include "${CMAKE_CURRENT_BINARY_DIR}/include")

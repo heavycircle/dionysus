@@ -32,11 +32,27 @@ int dino_pipe_create(dino_pipe_t *read_end, dino_pipe_t *write_end)
     *write_end = DINO_INVALID_PIPE;
 
     int fds[2];
+#ifdef __APPLE__
+    // No pipe2 before macOS 27. The descriptors are briefly inheritable, but
+    // the SDK's own spawns pass only what they're given
+    // (POSIX_SPAWN_CLOEXEC_DEFAULT, process_posix.c). macOS pipes grow to
+    // 64 KiB on their own.
+    if (pipe(fds) != 0)
+        return dino__fail_os();
+    if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) != 0 || fcntl(fds[1], F_SETFD, FD_CLOEXEC) != 0)
+    {
+        int rc = dino__fail_os();
+        close(fds[0]);
+        close(fds[1]);
+        return rc;
+    }
+#else
     if (pipe2(fds, O_CLOEXEC) != 0)
         return dino__fail_os();
     // Linux's default; set anyway so both platforms behave the same. Best
     // effort: an unprivileged process can't raise it past pipe-max-size.
     fcntl(fds[1], F_SETPIPE_SZ, PIPE_BYTES);
+#endif
     *read_end  = TO_HANDLE(fds[0]);
     *write_end = TO_HANDLE(fds[1]);
     return 0;
@@ -80,6 +96,17 @@ int dino_pipe_write(dino_pipe_t pipe, const void *buf, size_t len)
     if (pipe == DINO_INVALID_PIPE || (len > 0 && !buf))
         return dino__fail(DINO_EINVAL);
 
+#ifdef __APPLE__
+    // Darwin raises the SIGPIPE on the process, not the writing thread, so no
+    // thread's mask stops it; F_SETNOSIGPIPE does, as SO_NOSIGPIPE does for
+    // sockets. It stays set, so a child sharing this end gets EPIPE too.
+    fcntl(TO_FD(pipe), F_SETNOSIGPIPE, 1);
+    ssize_t n;
+    do
+        n = write(TO_FD(pipe), buf, (size_t)dino__clamp_len(len));
+    while (n < 0 && errno == EINTR);
+    return n < 0 ? dino__fail_os() : (int)n;
+#else
     // A write to a pipe with no reader raises SIGPIPE, which would end the
     // process. Pipes have no MSG_NOSIGNAL, so block it in this thread for the
     // write and consume the one it caused, leaving the mask and disposition as
@@ -117,6 +144,7 @@ int dino_pipe_write(dino_pipe_t pipe, const void *buf, size_t len)
     if (!was_blocked)
         pthread_sigmask(SIG_SETMASK, &old, NULL);
     return n < 0 ? dino__fail(reason) : (int)n;
+#endif
 }
 
 // After POLLOUT a pipe has room for at least PIPE_BUF bytes, so a write that

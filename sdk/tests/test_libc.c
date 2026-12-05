@@ -100,7 +100,11 @@ UTEST(libc, getentropy_fills_up_to_256_bytes)
     unsigned char big[257];
     errno = 0;
     EXPECT_EQ(-1, getentropy(big, sizeof(big)));
+#ifdef __APPLE__
+    EXPECT_EQ(EINVAL, errno);
+#else
     EXPECT_EQ(EIO, errno);
+#endif
 }
 
 // The SDK defines fsync on Windows (sdk/src/libc), where MinGW lacks it.
@@ -270,7 +274,9 @@ UTEST(libc, memmem_finds_bytes_past_a_nul)
     EXPECT_TRUE(memmem(hay, sizeof(hay), "abcd", 4) == hay + 7);
     EXPECT_TRUE(memmem(hay, sizeof(hay), "abcde", 5) == NULL);
     EXPECT_TRUE(memmem(hay, 3, "abc", 3) == NULL);
+#ifndef __APPLE__ // which finds nothing for an empty needle
     EXPECT_TRUE(memmem(hay, sizeof(hay), "", 0) == hay);
+#endif
     EXPECT_TRUE(memmem(hay, 2, "abc", 3) == NULL);
 }
 
@@ -320,7 +326,11 @@ UTEST(libc, flock_is_advisory_and_per_open_file)
 
     errno = 0;
     EXPECT_EQ(-1, flock(fileno(a), 0));
+#ifdef __APPLE__
+    EXPECT_EQ(EBADF, errno);
+#else
     EXPECT_EQ(EINVAL, errno);
+#endif
     errno = 0;
     EXPECT_EQ(-1, flock(-1, LOCK_EX));
     EXPECT_EQ(EBADF, errno);

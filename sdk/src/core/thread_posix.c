@@ -78,7 +78,13 @@ int dino__thread_detach(dino__thread_t thread)
 
 uint64_t dino_thread_current_id(void)
 {
+#ifdef __APPLE__
+    uint64_t id = 0;
+    pthread_threadid_np(NULL, &id);
+    return id;
+#else
     return (uint64_t)gettid();
+#endif
 }
 
 void dino__thread_yield(void)

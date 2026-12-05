@@ -90,6 +90,8 @@ UTEST(poll, data_is_readable_and_connected_is_writable)
     ASSERT_EQ(0, open_pair(&p));
     ASSERT_EQ(4, dino_socket_send(p.client, "ping", 4, 0));
     struct pollfd pfds[2] = { { p.peer, POLLIN, 0 }, { p.client, POLLOUT, 0 } };
+    // macOS delivers over loopback after send returns, not during it.
+    ASSERT_EQ(1, poll(pfds, 1, TIMEOUT_MS));
     EXPECT_EQ(2, poll(pfds, 2, TIMEOUT_MS));
     EXPECT_TRUE(pfds[0].revents & POLLIN);
     EXPECT_TRUE(pfds[1].revents & POLLOUT);

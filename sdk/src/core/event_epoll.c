@@ -1,5 +1,3 @@
-#include <dino/core/event.h>
-
 #include <errno.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -7,6 +5,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include <dino/core/event.h>
 #include <dino/core/time.h>
 
 #include "error_internal.h"

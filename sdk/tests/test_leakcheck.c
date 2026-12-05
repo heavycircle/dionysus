@@ -3,7 +3,7 @@
 // count of an allocation. Every case here leaves nothing of its own behind, so
 // this executable passes only if the check agrees. tests/cli.sh has the other
 // half: real leaks are still reported.
-#ifndef _WIN32
+#ifdef __linux__
 #define _GNU_SOURCE
 #include <grp.h>
 #include <malloc.h>
@@ -16,7 +16,7 @@
 
 #include <utest.h>
 
-#ifdef _WIN32
+#ifndef __linux__
 
 UTEST(leakcheck, linux_targets_only)
 {

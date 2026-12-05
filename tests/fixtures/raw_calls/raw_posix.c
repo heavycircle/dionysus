@@ -4,14 +4,20 @@
 #include <spawn.h>
 #include <stddef.h>
 #include <stdlib.h>
+#ifdef __linux__
 #include <sys/epoll.h>
+#endif
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#ifdef __linux__
 #include <threads.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
+// macOS has no epoll, no <threads.h> and none of the Linux-only calls.
+#ifdef __linux__
 static int thread_main(void *arg)
 {
     (void)arg;
@@ -19,6 +25,7 @@ static int thread_main(void *arg)
 }
 
 static void init_once(void) {}
+#endif
 
 void raw_posix(char **argv, char **envp);
 void raw_posix(char **argv, char **envp)
@@ -32,7 +39,7 @@ void raw_posix(char **argv, char **envp)
     fd_set          set;
 
     pipe(fds); // expected-warning {{pipe() is POSIX-only}}
-#ifdef _GNU_SOURCE
+#if defined(_GNU_SOURCE) && defined(__linux__)
     pipe2(fds, 0); // expected-warning {{pipe2() is Linux-only}}
 #endif
     pid = fork();                          // expected-warning {{fork() doesn't exist on Windows}}
@@ -60,7 +67,7 @@ void raw_posix(char **argv, char **envp)
     static char env_entry[] = "X=1";
     putenv(env_entry);                     // expected-warning {{putenv() keeps the caller's string}}
 #endif
-#ifdef _GNU_SOURCE
+#if defined(_GNU_SOURCE) && defined(__linux__)
     clearenv();                            // expected-warning {{clearenv() is Linux-only}}
     (void)gettid();                        // expected-warning {{use dino_thread_current_id()}}
 #endif
@@ -77,7 +84,7 @@ void raw_posix(char **argv, char **envp)
     shutdown(s, SHUT_RDWR);
     sendto(s, "x", 1, 0, &addr, len);
     recvfrom(s, fds, 1, 0, &addr, &len);   // expected-warning {{use dino_socket_recvfrom()}}
-#ifdef _GNU_SOURCE
+#if defined(_GNU_SOURCE) && defined(__linux__)
     accept4(s, &addr, &len, 0);            // expected-warning {{accept4() is Linux-only}}
 #endif
 
@@ -87,10 +94,11 @@ void raw_posix(char **argv, char **envp)
 #if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE)
     pselect(1, &set, NULL, NULL, NULL, NULL); // expected-warning {{pselect() doesn't exist on Windows}}
 #endif
-#ifdef _GNU_SOURCE
+#if defined(_GNU_SOURCE) && defined(__linux__)
     ppoll(&pfd, 1, NULL, NULL);            // expected-warning {{ppoll() is Linux-only}}
 #endif
 
+#ifdef __linux__
     int ep = epoll_create(1);              // expected-warning {{use dino_event_loop_create()}}
     epoll_create1(0);                      // expected-warning {{use dino_event_loop_create()}}
     struct epoll_event ev = { 0 };
@@ -119,12 +127,15 @@ void raw_posix(char **argv, char **envp)
     cnd_destroy(&cnd);                     // expected-warning {{use pthread_cond_destroy()}}
     mtx_destroy(&mtx);                     // expected-warning {{use pthread_mutex_destroy()}}
     call_once(&flag, init_once);           // expected-warning {{use pthread_once()}}
+#endif
 
 #ifdef CLOCK_REALTIME
     struct timespec ts = { 0, 0 };
     nanosleep(&ts, NULL);                  // expected-warning {{nanosleep() rounds down}}
     clock_gettime(CLOCK_MONOTONIC, &ts);
+#ifndef __APPLE__
     clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL); // expected-warning {{clock_nanosleep() rounds down}}
+#endif
 #endif
 
     // Still quiet: right on files, or no dino replacement.

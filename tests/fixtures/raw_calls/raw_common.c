@@ -27,7 +27,7 @@ void raw_common(void)
     usleep(1); // expected-warning {{usleep() rounds down to whole milliseconds}}
 #endif
     // glibc declares it only with POSIX feature macros (raw_strict leaves them out).
-#if !defined(__GLIBC__) || defined(__USE_XOPEN2K)
+#if (!defined(__GLIBC__) || defined(__USE_XOPEN2K)) && !defined(__APPLE__)
     pthread_condattr_t attr;
     pthread_condattr_setclock(&attr, 1); // expected-warning {{dino_cond_timedwait() from <dino/core/thread.h>}}
 

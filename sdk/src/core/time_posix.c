@@ -22,9 +22,19 @@ void dino__sleep_ns(uint64_t ns)
     uint64_t now      = dino_time_monotonic_ns();
     uint64_t deadline = ns > UINT64_MAX - now ? UINT64_MAX : now + ns;
 
+#ifdef __APPLE__
+    // No clock_nanosleep: sleep for what is left of the deadline each time.
+    while ((now = dino_time_monotonic_ns()) < deadline)
+    {
+        uint64_t        left = deadline - now;
+        struct timespec ts   = { (time_t)(left / NS_PER_S), (long)(left % NS_PER_S) };
+        nanosleep(&ts, NULL);
+    }
+#else
     struct timespec ts;
     ts.tv_sec  = (time_t)(deadline / NS_PER_S);
     ts.tv_nsec = (long)(deadline % NS_PER_S);
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR)
         ;
+#endif
 }

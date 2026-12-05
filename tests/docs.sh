@@ -14,7 +14,8 @@
 #   docker run --rm -v "$PWD:/repo:ro" dionysus /repo/tests/docs.sh arm64 win64
 #
 # With no targets, every target is tested. CFLAGS from the environment reaches
-# every compile (CI sets -Wall -Wextra -Werror).
+# every compile (CI sets -Wall -Wextra -Werror). BUILD_ONLY=1 builds the programs
+# without running them, for targets this host can't run (CI's macOS cross-build).
 set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -125,6 +126,10 @@ for target in "${targets[@]}"; do
         echo "  $target: build failed"
         grep -E "error|warning:" "$work/build.log" | sed "s#$proj/##; s/^/    /" | head -n 30
         failed=1
+        continue
+    fi
+    if [[ -n ${BUILD_ONLY:-} ]]; then
+        printf '  %-8s %-34s ok (built)\n' "$target" "${#programs[@]} programs"
         continue
     fi
     for p in "${programs[@]}"; do

@@ -9,7 +9,11 @@
 #include <spawn.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __APPLE__
+#include <sys/event.h>
+#else
 #include <sys/syscall.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -41,6 +45,20 @@ static dino_process_status_t decode_status(int status)
     return s;
 }
 
+#ifdef __APPLE__
+// macOS closes everything posix_spawn isn't told about
+// (POSIX_SPAWN_CLOEXEC_DEFAULT, set below), which is what Windows does: only
+// the parent's own stdio, where the child inherits it, needs naming.
+static int close_inherited(
+    posix_spawn_file_actions_t *actions, const dino_stdio_t modes[3], const int closed[3])
+{
+    int rc = 0;
+    for (int fd = 0; fd < 3 && rc == 0; fd++)
+        if (modes[fd] == DINO_STDIO_INHERIT && !closed[fd])
+            rc = posix_spawn_file_actions_addinherit_np(actions, fd);
+    return rc;
+}
+#else
 // Without /proc (a chroot, an initramfs, a container that doesn't mount it):
 // every descriptor up to the limit is checked instead, which is slower but
 // bounded.
@@ -66,8 +84,11 @@ static int close_inherited_up_to_limit(posix_spawn_file_actions_t *actions)
 // without close-on-exec would reach it, so close those in the child, as
 // posix_spawn_file_actions_addclosefrom_np would (musl has none). One that
 // another thread opens meanwhile can slip through.
-static int close_inherited(posix_spawn_file_actions_t *actions)
+static int close_inherited(
+    posix_spawn_file_actions_t *actions, const dino_stdio_t modes[3], const int closed[3])
 {
+    (void)modes;
+    (void)closed;
     DIR *dir = opendir("/proc/self/fd");
     if (!dir)
         return close_inherited_up_to_limit(actions);
@@ -87,6 +108,7 @@ static int close_inherited(posix_spawn_file_actions_t *actions)
     closedir(dir);
     return rc;
 }
+#endif
 
 int dino_process_spawn(dino_process_t *process, const char *const argv[],
     const dino_process_spawn_opts_t *opts, dino_process_pipes_t *pipes)
@@ -188,7 +210,7 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
         if (rc != 0)
             goto failed;
     }
-    rc = close_inherited(&actions);
+    rc = close_inherited(&actions, modes, closed);
     if (rc == 0 && opts && opts->cwd)
         rc = posix_spawn_file_actions_addchdir_np(&actions, opts->cwd);
     if (rc != 0)
@@ -209,6 +231,9 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     // Process group 0: the child's own pid, so it leads the group.
     if (opts && opts->new_group)
         spawn_flags |= POSIX_SPAWN_SETPGROUP;
+#ifdef __APPLE__
+    spawn_flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#endif
     rc = posix_spawnattr_setsigmask(&attr, &none);
     if (rc == 0)
         rc = posix_spawnattr_setsigdefault(&attr, &pipe_only);
@@ -390,6 +415,34 @@ intptr_t dino__process_to_os(dino_process_t process)
 }
 
 // 1 once the child has exited, 0 on timeout, -1 if pidfds aren't available.
+#ifdef __APPLE__
+// kqueue says when a process exits; one that already has is a zombie, which
+// EVFILT_PROC refuses with ESRCH.
+static int wait_pidfd(dino_process_t process, int timeout_ms)
+{
+    int kq = kqueue();
+    if (kq < 0)
+        return -1;
+    struct kevent ev;
+    EV_SET(&ev, (uintptr_t)TO_PID(process), EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+    uint64_t deadline = dino_time_monotonic_ns() + (uint64_t)timeout_ms * 1000000;
+    int      rc;
+    if (kevent(kq, &ev, 1, NULL, 0, NULL) != 0)
+        rc = errno == ESRCH ? 1 : -1;
+    else
+        for (;;)
+        {
+            struct timespec ts = { timeout_ms / 1000, (long)(timeout_ms % 1000) * 1000000 };
+            rc                 = kevent(kq, NULL, 0, &ev, 1, &ts);
+            if (rc >= 0 || errno != EINTR)
+                break;
+            uint64_t now = dino_time_monotonic_ns();
+            timeout_ms   = now >= deadline ? 0 : (int)((deadline - now + 999999) / 1000000);
+        }
+    close(kq);
+    return rc < 0 ? -1 : rc > 0;
+}
+#else
 static int wait_pidfd(dino_process_t process, int timeout_ms)
 {
     int fd = dino__pidfd_open(process);
@@ -406,6 +459,7 @@ static int wait_pidfd(dino_process_t process, int timeout_ms)
     close(fd);
     return rc < 0 ? -1 : rc > 0;
 }
+#endif
 
 int dino_process_wait_timeout(dino_process_t process, int timeout_ms, dino_process_status_t *out)
 {

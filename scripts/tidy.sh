@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run clang-tidy (.clang-tidy, warnings as errors) on every SDK source, and
-# the sources in sdk/testing, under two compile databases, x86_64 and win64:
-# shared files under both, each *_posix.c / *_win32.c under its own, and
-# leakcheck.c (Linux tests only) under x86_64. Uses dino's rewritten
+# the sources in sdk/testing, under three compile databases, x86_64, win64 and
+# macOS: shared files under all three, each *_posix.c / *_win32.c under its
+# own, each event loop (epoll, kqueue) under its OS, and leakcheck.c (Linux
+# tests only) under x86_64. Uses dino's rewritten
 # compile_commands.json, so the real musl/MinGW headers are used.
 #
 #   scripts/tidy.sh                                         # clang-tidy from PATH
@@ -24,7 +25,7 @@ export DINO_SDK_PATH=$PWD/sdk DINO_HOME=$work/home
 "$dino" init "$work/proj" --no-configure >/dev/null
 
 failed=0
-for target in x86_64 win64; do
+for target in x86_64 win64 aarch64-macos.15.0-none; do
     # A failed compile still leaves the database behind; analysis is what matters here.
     "$dino" build "$target" -C "$work/proj" >/dev/null 2>&1 || true
     db=$work/db-$target
@@ -37,7 +38,9 @@ for target in x86_64 win64; do
         # Each platform half is only in its own target's database, and the
         # leak checker is only linked into tests on Linux.
         case "$target:$src" in
-        x86_64:*_win32.c | win64:*_posix.c | win64:sdk/testing/leakcheck.c) continue ;;
+        x86_64:*_win32.c | x86_64:*/event_kqueue.c) continue ;;
+        win64:*_posix.c | win64:*/event_epoll.c | win64:*/event_kqueue.c | win64:*/leakcheck.c) continue ;;
+        *macos*:*_win32.c | *macos*:*/event_epoll.c | *macos*:*/leakcheck.c) continue ;;
         esac
         if ! "${tidy[@]}" --quiet --warnings-as-errors="*" -p "$db" "$PWD/$src"; then
             echo "tidy: $src ($target) has findings" >&2
