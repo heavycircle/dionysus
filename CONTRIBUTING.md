@@ -267,8 +267,8 @@ tests/sdk.sh --all                                     # same, from a scratch co
 
 ### Test matrix
 
-`tests/examples.sh` copies `examples/` to a temporary directory, builds each one for all 13
-targets, and runs the results natively, under qemu-user, or under wine. Run it in the Docker image,
+`tests/examples.sh` copies `examples/` to a temporary directory, builds each one for every Linux and Windows
+target, and runs the results natively, under qemu-user, or under wine. Run it in the Docker image,
 which has every runner installed. Known failures are listed in the script with their issue number;
 a known failure that starts passing fails the run, so remove its entry in the PR that fixes it.
 
@@ -373,21 +373,23 @@ PRIVATE dino_util)`, and `dino_test()`. That is why a user's `CMakeLists.txt` do
 where the SDK is. It then adds every directory in `DINO_LIBRARY_PATH` the same way, under
 `_dino_libs/` and `EXCLUDE_FROM_ALL`; see [docs/guide/libraries.md](docs/guide/libraries.md#how-it-works).
 
-| dino name  | Zig triple                 | Output     | Runs on an x86_64 Linux host via |
-| ---------- | -------------------------- | ---------- | -------------------------------- |
-| `x86_64`   | `x86_64-linux-musl`        | static ELF | native                           |
-| `i386`     | `x86-linux-musl`           | static ELF | native                           |
-| `arm64`    | `aarch64-linux-musl`       | static ELF | `qemu-aarch64`                   |
-| `arm`      | `arm-linux-musleabihf`     | static ELF | `qemu-arm`                       |
-| `mips`     | `mips-linux-musleabi`      | static ELF | `qemu-mips`                      |
-| `mips64`   | `mips64-linux-muslabi64`   | static ELF | `qemu-mips64`                    |
-| `mips64el` | `mips64el-linux-muslabi64` | static ELF | `qemu-mips64el`                  |
-| `mipsel`   | `mipsel-linux-musleabi`    | static ELF | `qemu-mipsel`                    |
-| `ppc`      | `powerpc-linux-musleabihf` | static ELF | `qemu-ppc`                       |
-| `ppc64`    | `powerpc64-linux-musl`     | static ELF | `qemu-ppc64`                     |
-| `ppc64le`  | `powerpc64le-linux-musl`   | static ELF | `qemu-ppc64le`                   |
-| `win64`    | `x86_64-windows-gnu`       | PE `.exe`  | `wine`                           |
-| `win32`    | `x86-windows-gnu`          | PE `.exe`  | `wine` (needs `wine32`)          |
+| dino name      | Zig triple                 | Output          | Runs on an x86_64 Linux host via                             |
+| -------------- | -------------------------- | --------------- | ------------------------------------------------------------ |
+| `x86_64`       | `x86_64-linux-musl`        | static ELF      | native                                                       |
+| `i386`         | `x86-linux-musl`           | static ELF      | native                                                       |
+| `arm64`        | `aarch64-linux-musl`       | static ELF      | `qemu-aarch64`                                               |
+| `arm`          | `arm-linux-musleabihf`     | static ELF      | `qemu-arm`                                                   |
+| `mips`         | `mips-linux-musleabi`      | static ELF      | `qemu-mips`                                                  |
+| `mips64`       | `mips64-linux-muslabi64`   | static ELF      | `qemu-mips64`                                                |
+| `mips64el`     | `mips64el-linux-muslabi64` | static ELF      | `qemu-mips64el`                                              |
+| `mipsel`       | `mipsel-linux-musleabi`    | static ELF      | `qemu-mipsel`                                                |
+| `ppc`          | `powerpc-linux-musleabihf` | static ELF      | `qemu-ppc`                                                   |
+| `ppc64`        | `powerpc64-linux-musl`     | static ELF      | `qemu-ppc64`                                                 |
+| `ppc64le`      | `powerpc64le-linux-musl`   | static ELF      | `qemu-ppc64le`                                               |
+| `win64`        | `x86_64-windows-gnu`       | PE `.exe`       | `wine`                                                       |
+| `win32`        | `x86-windows-gnu`          | PE `.exe`       | `wine` (needs `wine32`)                                      |
+| `macos-arm64`  | `aarch64-macos.15.0-none`  | Mach-O, dynamic | none: a Mac only (native on Apple silicon)                   |
+| `macos-x86_64` | `x86_64-macos.15.0-none`   | Mach-O, dynamic | none: a Mac only (native on Intel, Rosetta on Apple silicon) |
 
 `dino targets` prints this table for the current host. Any other Zig triple can be passed to
 `dino build` directly.
@@ -453,7 +455,7 @@ of `core` and `DINO_CORE_` below.
    `src/core/runtime_auto.c`, which is linked into every program on Linux.
 5. Add `sdk/tests/test_<name>.c` covering every function, including the error paths
    (`DINO_INVALID_*` handles, bad arguments). `dino test --all` and CI pick it up automatically;
-   make sure it passes on all 13 targets and under `--memcheck`.
+   make sure it passes on all 15 targets and under `--memcheck`.
 6. If the module replaces platform calls that misbehave somewhere (a `pipe()`, a `CreateThread()`), make them warn. Add a
    redeclaration to the wrapper for the header that declares each one, in `sdk/portability/common`
    (headers on both platforms), `posix` or `win32`, creating the wrapper if there isn't one yet (copy
@@ -476,7 +478,7 @@ To update to a new release (Mbed TLS tracks 4.x):
 
 1. Change the version or commit and its SHA-256 at the top of `scripts/vendor-crypto.sh`. For Mbed TLS use the release archive (`mbedtls-<version>.tar.bz2`), not a git checkout, which lacks generated files; its checksum is in the release notes.
 2. Run `scripts/vendor-crypto.sh` and review `git status`: new upstream folders may need adding to the script and to `crypto.cmake`.
-3. Run `tests/sdk.sh` with `-R 'tls|crypto'` on all 13 targets, `tests/cli.sh crypto_only_when_linked`, and `tests/docs.sh`; check the size of a TLS client against the numbers in the docs.
+3. Run `tests/sdk.sh` with `-R 'tls|crypto'` on all 15 targets, `tests/cli.sh crypto_only_when_linked`, and `tests/docs.sh`; check the size of a TLS client against the numbers in the docs.
 4. Update the version in `THIRD-PARTY-LICENSES` and `docs/sdk/tls.md`, and add a line to `docs/sdk/upgrading.md`.
 
 ## Code style
@@ -640,7 +642,7 @@ the `dino` the tag names, `dino doctor` finds every tool and runner, a new proje
 passes its tests on every target, and the entrypoint checks in `tests/docker.sh` pass. Then the
 image is pushed, and last the GitHub Release is published:
 
-- `dino-X.Y.Z-x86_64-linux.tar.xz`, `dino-X.Y.Z-aarch64-linux.tar.xz` and
+- `dino-X.Y.Z-x86_64-linux.tar.xz`, `dino-X.Y.Z-aarch64-linux.tar.xz`, `dino-X.Y.Z-aarch64-macos.tar.xz`, `dino-X.Y.Z-x86_64-macos.tar.xz` and
   `dino-X.Y.Z-x86_64-windows.zip`, each holding `dino`, `LICENSE`, `THIRD-PARTY-LICENSES` and `README.md`, plus
   `SHA256SUMS`. `scripts/dist.sh X.Y.Z dist` builds the same archives locally. They are
   [reproducible](https://www.gnu.org/software/tar/manual/html_section/Reproducibility.html):

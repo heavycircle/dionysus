@@ -20,32 +20,35 @@ dino targets
 ```
 
 ```
-  NAME     ZIG TARGET                 RUNS VIA       DESCRIPTION
-  arm      arm-linux-musleabihf       qemu-arm       ARMv7-A 32-bit, hard float
-  arm64    aarch64-linux-musl         qemu-aarch64   ARM 64-bit
-  i386     x86-linux-musl             native         Intel x86 32-bit, i686
-  mips     mips-linux-musleabi        qemu-mips      MIPS 32-bit, big endian, soft float
-  mips64   mips64-linux-muslabi64     qemu-mips64    MIPS 64-bit, big endian, n64
-  mips64el mips64el-linux-muslabi64   qemu-mips64el  MIPS 64-bit, little endian, n64
-  mipsel   mipsel-linux-musleabi      qemu-mipsel    MIPS 32-bit, little endian, soft float
-  ppc      powerpc-linux-musleabihf   qemu-ppc       PowerPC 32-bit, big endian
-  ppc64    powerpc64-linux-musl       qemu-ppc64     PowerPC 64-bit, big endian, ELFv2
-  ppc64le  powerpc64le-linux-musl     qemu-ppc64le   PowerPC 64-bit, little endian, POWER8
-  win32    x86-windows-gnu            wine           Windows PE32 (x86)
-  win64    x86_64-windows-gnu         wine           Windows PE32+ (x86_64)
-* x86_64   x86_64-linux-musl          native         AMD64
+  NAME         ZIG TARGET                 RUNS VIA       DESCRIPTION
+  arm          arm-linux-musleabihf       qemu-arm       ARMv7-A 32-bit, hard float
+  arm64        aarch64-linux-musl         qemu-aarch64   ARM 64-bit
+  i386         x86-linux-musl             native         Intel x86 32-bit, i686
+  macos-arm64  aarch64-macos.15.0-none    -              macOS 15+, Apple silicon
+  macos-x86_64 x86_64-macos.15.0-none     -              macOS 15+, Intel (or Rosetta)
+  mips         mips-linux-musleabi        qemu-mips      MIPS 32-bit, big endian, soft float
+  mips64       mips64-linux-muslabi64     qemu-mips64    MIPS 64-bit, big endian, n64
+  mips64el     mips64el-linux-muslabi64   qemu-mips64el  MIPS 64-bit, little endian, n64
+  mipsel       mipsel-linux-musleabi      qemu-mipsel    MIPS 32-bit, little endian, soft float
+  ppc          powerpc-linux-musleabihf   qemu-ppc       PowerPC 32-bit, big endian
+  ppc64        powerpc64-linux-musl       qemu-ppc64     PowerPC 64-bit, big endian, ELFv2
+  ppc64le      powerpc64le-linux-musl     qemu-ppc64le   PowerPC 64-bit, little endian, POWER8
+  win32        x86-windows-gnu            wine           Windows PE32 (x86)
+  win64        x86_64-windows-gnu         wine           Windows PE32+ (x86_64)
+* x86_64       x86_64-linux-musl          native         AMD64
 
 * default target on this machine
 ```
 
 - **With no target**, commands use the one marked `*`, which matches the host.
 - **Names** are matched in any case, and `aarch64`, `amd64` and `i686` work for `arm64`, `x86_64` and `i386`.
-- **`--all`** builds every named target. It can't be combined with explicit targets. `dino test --all` skips the tests of a target this host can never run (Linux targets on a Windows host, `arm` on an ARM64 machine without 32-bit support) and says so in the summary; a runner that is only missing (qemu, wine) fails up front, since installing it fixes that.
+- **`--all`** builds every named target. It can't be combined with explicit targets. `dino test --all` skips the tests of a target this host can never run (macOS targets anywhere but a Mac, Linux targets on a Mac or a Windows host, `arm` on an ARM64 machine without 32-bit support) and says so in the summary; a runner that is only missing (qemu, wine) fails up front, since installing it fixes that.
 - **CPUs:** each target builds for zig's baseline CPU of its architecture, except `i386`, which builds for the i686 (Pentium Pro and later, no SSE2 needed) as Debian's and Ubuntu's i386 ports do. Older or newer CPUs: `CFLAGS=-mcpu=i486`, `-mcpu=native` and so on, which also reach the link.
+- **macOS targets** build on any host, need macOS 15 or newer to run, and link dynamically against the system's libSystem, the only way macOS allows. They run on a Mac: `macos-arm64` on Apple silicon, `macos-x86_64` on Intel Macs and, through Rosetta, on Apple silicon.
 - **`mips` and `mipsel` are soft float,** the o32 ABI on a MIPS32r2 CPU: routers and other boards without an FPU run them, and so does hardware with one. `mips64` and `mips64el` use the n64 ABI. Boards older than MIPS32r2 need `CFLAGS=-mcpu=mips32` or older.
 - **`ppc64` uses the ELFv2 ABI,** as musl does on every 64-bit PowerPC. Its programs are static, so they run on any big-endian ppc64 Linux kernel, including distributions whose own userland is ELFv1 (Debian's ppc64 port, older RHEL); what they can't do is load that userland's ELFv1 shared libraries. `ppc64le` is ELFv2 everywhere, and its baseline CPU is the POWER8.
 - **Other Zig targets:** any Zig target triple works in place of a name, e.g.
-  `dino build riscv64-linux-musl`. musl and MinGW triples (`*-linux-musl*`, `*-windows-gnu`) link statically, as the named targets do; any other C library (`x86_64-linux-gnu`, macOS, the BSDs) can't be linked statically, so those link dynamically. Only the 13 named targets are tested, and the SDK is only written for Linux and Windows.
+  `dino build riscv64-linux-musl`. musl and MinGW triples (`*-linux-musl*`, `*-windows-gnu`) link statically, as the named targets do; any other C library (`x86_64-linux-gnu`, macOS, the BSDs) can't be linked statically, so those link dynamically. Only the 15 named targets are tested, and the SDK is only written for Linux, macOS and Windows.
 - **Failures:** a target that fails to build doesn't stop the others. The summary at the end lists
   each target, and the command exits non-zero if any of them failed.
 
