@@ -3,6 +3,20 @@
 What changed in the SDK between versions, and how to update code that uses it. The compiler finds
 almost everything here: a removed or renamed name fails to build, and the error points at the line.
 
+## To 1.4
+
+1.4 keeps everything 1.3 had.
+
+### Changes
+
+- **`--all` covers two more targets,** `ppc64` and `ppc64le`. `dino build --all` takes longer, and `dino test --all` fails up front on a machine that has `qemu-ppc` but not `qemu-ppc64` and `qemu-ppc64le`. Debian's and Ubuntu's `qemu-user` packages have all three; otherwise name the targets you want in place of `--all`.
+
+### New
+
+| Area    | Added                                                                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Targets | `ppc64` (`powerpc64-linux-musl`, big endian, ELFv2) and `ppc64le` (`powerpc64le-linux-musl`), run under qemu ([building](../guide/building.md#targets)) |
+
 ## To 1.3
 
 1.3 keeps everything 1.2 had.
