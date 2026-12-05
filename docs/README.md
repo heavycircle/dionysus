@@ -40,6 +40,7 @@ target. Start with the [overview](sdk/README.md), which explains the conventions
 | [Files](sdk/fs.md)            | File sizes over 2 GB; stdio for programs the kernel starts                           |
 | [Time](sdk/time.md)           | Sleeping, the monotonic clock, the wall clock                                        |
 | [Logging](sdk/logging.md)     | Levelled log lines                                                                   |
+| [TLS](sdk/tls.md)             | A TLS client, the PSA crypto API and Ascon, from Mbed TLS                            |
 | [dino vs libc](sdk/libc.md)   | What the C library already does portably, and what needs `dino_*`                    |
 | [Gotchas](sdk/gotchas.md)     | Platform differences the API can't hide                                              |
 | [Upgrading](sdk/upgrading.md) | What changed between SDK versions, with before-and-after code                        |

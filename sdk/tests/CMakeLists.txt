@@ -16,3 +16,9 @@ set_tests_properties(test_logging_env_unknown PROPERTIES ENVIRONMENT DINO_LOG=wa
 set_tests_properties(test_logging_env_off PROPERTIES ENVIRONMENT DINO_LOG=OFF)
 # Its sleeping threads are still running, holding their handles, at exit.
 set_tests_properties(test_sleep_forever PROPERTIES ENVIRONMENT DINO_LEAK_CHECK=0)
+
+# The TLS and crypto library, which the other tests don't link. The handshake
+# tests need a server too, which the shipped library leaves out.
+target_link_libraries(test_crypto PRIVATE dino_crypto)
+dino_crypto(dino__crypto_server SERVER WARNINGS -Wno-everything -Wall -Wextra -Werror)
+target_link_libraries(test_tls PRIVATE dino__crypto_server)

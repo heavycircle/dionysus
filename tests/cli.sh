@@ -632,6 +632,46 @@ case_prebuilt_shared() {
     sdk_compiled out
 }
 
+# dino_crypto (mbedTLS and Ascon) is compiled only into a program that links
+# it, from a checkout and from the embedded SDK with a prebuilt one alike.
+crypto_program() {
+    cat >src/main.c <<'C'
+#include <stdio.h>
+
+#include <psa/crypto.h>
+#include <dino/util/ascon.h>
+
+int main(void)
+{
+    uint8_t ascon[DINO_ASCON_HASH_SIZE], sha[32];
+    size_t  len;
+    dino_ascon_hash(ascon, (const uint8_t *)"", 0);
+    if (psa_crypto_init() != PSA_SUCCESS
+        || psa_hash_compute(PSA_ALG_SHA_256, (const uint8_t *)"abc", 3, sha, sizeof(sha), &len) != PSA_SUCCESS)
+        return 1;
+    mbedtls_psa_crypto_free();
+    printf("%02x %02x\n", ascon[0], sha[0]);
+    return 0;
+}
+C
+    echo "target_link_libraries($1 PRIVATE dino_crypto)" >>CMakeLists.txt
+}
+
+case_crypto_only_when_linked() {
+    project crypto_unlinked
+    dino build -v >out 2>&1 || { cat out; return 1; }
+    ! grep -q 'vendor/mbedtls' out || { echo "mbedTLS compiled without being linked"; return 1; }
+    project crypto_linked
+    crypto_program crypto_linked
+    dino build -v >out 2>&1 || { cat out; return 1; }
+    grep -q 'vendor/mbedtls' out || { cat out; return 1; }
+    [[ $(dino run --no-build) == "0b ba" ]] || { dino run --no-build; return 1; }
+    rm -rf build
+    prebuilt build -v >out 2>&1 || { cat out; return 1; }
+    sdk_compiled out && { echo "the prebuilt SDK wasn't used"; return 1; }
+    [[ $(build/x86_64/crypto_linked) == "0b ba" ]]
+}
+
 # Debug and release are separate sets, built from their own flags: NDEBUG
 # sets the default log level (logging.c). Switching back reuses the first.
 case_prebuilt_modes() {

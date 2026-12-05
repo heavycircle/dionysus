@@ -16,6 +16,7 @@ almost everything here: a removed or renamed name fails to build, and the error 
 | Area  | Added                                                                                                                                                                                                                                                |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Files | `mmap`, `munmap` and `msync` from `<sys/mman.h>` on Windows, where MinGW lacks them ([fs](fs.md#memory-mapped-files)); `sysconf(_SC_PAGESIZE)` on Windows too ([libc](libc.md#use-the-c-library))                                                    |
+| TLS   | `dino_crypto`, a TLS 1.2 and 1.3 client, the PSA crypto API and Ascon from Mbed TLS 4.3 and ascon-c, compiled only into programs that link it; `dino_tls_set_socket()`, `dino_tls_load_system_ca()` and `dino_ascon_*` ([tls](tls.md))               |
 | CMake | `dino_tests()`, `dino_library()`, `dino_third_party()`, `dino_require_sdk()` and `DINO_TOP_LEVEL`, for the CMake every project and library repeated ([testing](../guide/testing.md#writing-tests), [libraries](../guide/libraries.md#cmake-helpers)) |
 
 ## To 1.2

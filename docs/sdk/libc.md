@@ -76,7 +76,6 @@ Planned, with no `dino_*` call today: notification of console close and `SIGTERM
 
 The SDK won't cover these; use a library or platform code:
 
-- **TLS** and other cryptography.
 - **Windows services and Unix daemons.**
 - **Dynamic loading** (`dlopen`, `LoadLibrary`): every target links statically.
 - **Thread pools** and **CPU affinity**.

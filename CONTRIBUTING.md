@@ -118,10 +118,14 @@ cli/                       dino source (main.zig, commands/, cmake.zig, librarie
 sdk/
   include/dino/core/       public headers: error, event, fs, network, pipe, process, thread,
                            time
-  include/dino/util/       extras built on core: logging
+  include/dino/util/       extras built on core: logging, fs, tls, ascon
   src/core/                implementations: <module>.c (shared, if any), <module>_posix.c and
                            <module>_win32.c (one is built per platform)
   src/util/                implementations of the util headers
+  src/crypto/              dino_crypto's helpers (tls, ascon) and its mbedTLS configuration
+                           (config/)
+  vendor/                  Mbed TLS and ascon-c, pruned copies made by
+                           scripts/vendor-crypto.sh; never edited by hand
   src/libc/                Windows definitions of libc names MinGW lacks (rename, poll, ...)
   src/windows/             the UTF-8 console setup linked into Windows executables
   cmake/                   toolchain.cmake, flags.cmake, Dino.cmake, version.h.in
@@ -153,6 +157,7 @@ scripts/release.sh         cuts a release (see Releases)
 scripts/dist.sh            builds the release archives
 scripts/lintcommit.sh      checks commit messages
 scripts/tidy.sh            clang-tidy on the SDK for x86_64 and win64
+scripts/vendor-crypto.sh   refreshes sdk/vendor (see Vendored crypto)
 .clang-format, .clang-tidy C style and static-analysis rules (also written by dino init)
 .clang-format-ignore       files clang-format leaves alone (the vendored utest.h)
 cliff.toml                 release-notes config for git-cliff
@@ -456,6 +461,17 @@ of `core` and `DINO_CORE_` below.
    program, a table of every function, pitfalls, links to the header and the example), and a row in
    the module tables of `docs/README.md` and `docs/sdk/README.md`. `tests/docs.sh` builds and runs
    the example on every target.
+
+### Vendored crypto
+
+`dino_crypto` ([docs/sdk/tls.md](docs/sdk/tls.md)) builds Mbed TLS and ascon-c from pruned copies in `sdk/vendor`, which `scripts/vendor-crypto.sh` makes from pinned, checksummed upstream archives. Never edit `sdk/vendor` by hand: a change there is lost on the next refresh. The library's configuration and dino's helpers live in `sdk/src/crypto`, and its CMake in `sdk/cmake/crypto.cmake`.
+
+To update to a new release (Mbed TLS tracks 4.x):
+
+1. Change the version or commit and its SHA-256 at the top of `scripts/vendor-crypto.sh`. For Mbed TLS use the release archive (`mbedtls-<version>.tar.bz2`), not a git checkout, which lacks generated files; its checksum is in the release notes.
+2. Run `scripts/vendor-crypto.sh` and review `git status`: new upstream folders may need adding to the script and to `crypto.cmake`.
+3. Run `tests/sdk.sh` with `-R 'tls|crypto'` on all seven targets, `tests/cli.sh crypto_only_when_linked`, and `tests/docs.sh`; check the size of a TLS client against the numbers in the docs.
+4. Update the version in `THIRD-PARTY-LICENSES` and `docs/sdk/tls.md`, and add a line to `docs/sdk/upgrading.md`.
 
 ## Code style
 

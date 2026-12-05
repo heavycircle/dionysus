@@ -5,7 +5,8 @@
 #     headers, unlike the SDK's sources), for 64- and 32-bit Linux and Windows
 #   - it has extern "C" guards, so C++ code links against the C functions
 #   - everything it adds is in the SDK's namespace: macros start with DINO_,
-#     and functions, types and enum constants with dino_ or DINO_
+#     and functions, types and enum constants with dino_ or DINO_ (but
+#     dino/util/tls.h declares mbedTLS's struct tags, which are mbedTLS's own)
 # and that handles of different types can't be mixed up: passing one where
 # another is expected doesn't compile; and that an argv of string literals
 # builds without a warning in C and C++.
@@ -181,7 +182,8 @@ for header in "$@"; do
 
     # Functions, types and enum constants, from clang's AST.
     while IFS= read -r name; do
-        [[ $name == dino_* || $name == DINO_* ]] ||
+        [[ $name == dino_* || $name == DINO_* ]] && continue
+        [[ $header == dino/util/tls.h && $name == mbedtls_* ]] ||
             fail "$header: declares $name, outside the dino_ / DINO_ namespace"
     done < <(zig cc -target x86_64-linux-musl -fsyntax-only -Wno-unused-command-line-argument \
         -Xclang -ast-dump=json -I "$inc" -x c "$work/tu.c" 2>/dev/null | declared_names "$path")
