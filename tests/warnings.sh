@@ -18,7 +18,7 @@ trap 'rm -rf "$work"' EXIT
 export DINO_SDK_PATH=$repo/sdk DINO_HOME=${DINO_HOME:-$work/home}
 
 targets=("$@")
-((${#targets[@]})) || targets=(arm arm64 i386 ppc win32 win64 x86_64)
+((${#targets[@]})) || targets=(arm arm64 i386 ppc ppc64 ppc64le win32 win64 x86_64)
 
 cp -r "$repo/tests/fixtures/raw_calls" "$work/warn"
 cp -r "$repo/tests/fixtures/raw_calls" "$work/quiet"
