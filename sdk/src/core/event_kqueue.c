@@ -132,12 +132,13 @@ void dino_event_loop_destroy(dino_event_loop_t handle)
     free(loop);
 }
 
-// Every descriptor has both filters, so a mod or del finds them. What epoll
-// gets from EPOLLRDHUP comes from the read filter's EV_EOF: watched only for
-// WRITE, it stays enabled with a low-water mark no data reaches, so it fires
-// for the end of the stream and nothing else. Watched for neither, it fires
-// once per change (EV_CLEAR), and only resets are reported (socket_events). With
-// ONESHOT each enabled filter fires once until the next mod.
+// Every descriptor has both filters, so a mod or del finds them. Watched only
+// for WRITE, the read filter is off: the write filter's EV_EOF already reports
+// what EPOLLHUP and EPOLLERR do, and both firing would report a reset twice.
+// Watched for neither, the read filter stays on with a low-water mark no data
+// reaches, so it fires for the end of the stream alone, once per change
+// (EV_CLEAR), and only resets are reported (socket_events). With ONESHOT each
+// enabled filter fires once until the next mod.
 static int arm(int kq, int fd, uint32_t events, void *userdata)
 {
     uint16_t once = (events & DINO_EVENT_ONESHOT) ? EV_DISPATCH : 0;
@@ -148,8 +149,7 @@ static int arm(int kq, int fd, uint32_t events, void *userdata)
     {
         rd_fflags = NOTE_LOWAT;
         rd_lowat  = INT_MAX;
-        if (!(events & DINO_EVENT_WRITE))
-            rd = EV_ADD | EV_ENABLE | EV_CLEAR;
+        rd = (events & DINO_EVENT_WRITE) ? EV_ADD | EV_DISABLE : EV_ADD | EV_ENABLE | EV_CLEAR;
     }
     if (events & DINO_EVENT_WRITE)
         wr = EV_ADD | EV_ENABLE | once;
@@ -333,14 +333,14 @@ static uint32_t socket_events(struct dino_event_loop *loop, const struct kevent 
         return events | DINO_EVENT_WRITE;
     if (!eof)
         return DINO_EVENT_READ;
-    // The read filter also fires at the end of the stream when READ wasn't
-    // asked for (see arm), so only the table can say whether to report it.
+    // The read filter also fires at the end of the stream when nothing was
+    // asked for (see arm), so only the table can say whether to report READ.
     dino__mutex_lock(loop->ctl_lock);
     uint8_t asked = interest_get(loop, (int)ev->ident);
     dino__mutex_unlock(loop->ctl_lock);
     if (asked & DINO_EVENT_READ)
         events |= DINO_EVENT_READ;
-    else if (!(asked & DINO_EVENT_WRITE) && !error)
+    else if (!error)
         events = 0;
     return events;
 }
