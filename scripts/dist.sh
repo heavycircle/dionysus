@@ -30,11 +30,15 @@ tar_flags=(
     '--mode=go+u,go-w'
 )
 
-# <asset suffix> <zig target>. macOS is not supported yet.
+# <asset suffix> <zig target>. macOS pins the oldest version zig supports,
+# as dino's macOS targets do; zig signs the arm64 binary ad hoc, which Apple
+# silicon requires.
 platforms=(
     "x86_64-linux x86_64-linux-musl"
     "aarch64-linux aarch64-linux-musl"
     "x86_64-windows x86_64-windows-gnu"
+    "aarch64-macos aarch64-macos.15.0-none"
+    "x86_64-macos x86_64-macos.15.0-none"
 )
 
 work=$(mktemp -d)
