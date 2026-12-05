@@ -8,9 +8,15 @@ runs:
         # Keep in sync with minimum_zig_version in build.zig.zon and the Dockerfile.
         ZIG_VERSION: 0.17.1
         ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+        ZIG_SHA256_AARCH64_MACOS: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
       run: |
-        curl -fsSL "https://ziglang.org/download/$ZIG_VERSION/zig-x86_64-linux-$ZIG_VERSION.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
-        echo "$ZIG_SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+        Linux-X64) platform=x86_64-linux sha=$ZIG_SHA256 ;;
+        macOS-ARM64) platform=aarch64-macos sha=$ZIG_SHA256_AARCH64_MACOS ;;
+        *) echo "no Zig checksum pinned for $RUNNER_OS-$RUNNER_ARCH" >&2 && exit 1 ;;
+        esac
+        curl -fsSL "https://ziglang.org/download/$ZIG_VERSION/zig-$platform-$ZIG_VERSION.tar.xz" -o "$RUNNER_TEMP/zig.tar.xz"
+        echo "$sha  $RUNNER_TEMP/zig.tar.xz" | shasum -a 256 -c -
         mkdir -p "$RUNNER_TEMP/zig"
         tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
         echo "$RUNNER_TEMP/zig" >>"$GITHUB_PATH"
