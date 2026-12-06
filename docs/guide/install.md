@@ -11,7 +11,7 @@ Either way, finish with [`dino doctor`](#checking-the-setup-with-dino-doctor).
 
 ## A release binary
 
-`dino` is a single static executable with the SDK inside it. Download the archive for your platform
+`dino` is a single executable with the SDK inside it (static on Linux). Download the archive for your platform
 from the [latest release](https://github.com/heavycircle/dionysus/releases/latest) and put `dino` on
 your `PATH`:
 
@@ -23,8 +23,22 @@ install -m755 dino-<version>-x86_64-linux/dino ~/.local/bin/
 
 To check that an archive was built by this repository's release workflow from the tagged commit, not only that it downloaded whole, verify its provenance attestation with the [GitHub CLI](https://cli.github.com/): `gh attestation verify dino-<version>-x86_64-linux.tar.xz -R heavycircle/dionysus`. Releases from 1.0 on have one (see [SECURITY.md](../../SECURITY.md)).
 
-Archives are published for Linux x86_64 and aarch64 (`.tar.xz`) and for Windows x86_64 (`.zip`).
-Windows hosts aren't tested yet; Linux is the supported host.
+Archives are published for Linux x86_64 and aarch64 and macOS arm64 and x86_64 (`.tar.xz`), and for Windows x86_64 (`.zip`). Linux and macOS are the supported hosts; Windows hosts aren't tested yet.
+
+### On a Mac
+
+The archives are named `aarch64-macos` (Apple silicon) and `x86_64-macos` (Intel), and need macOS 15 or newer:
+
+```sh
+shasum -a 256 --check --ignore-missing SHA256SUMS
+tar -xJf dino-<version>-aarch64-macos.tar.xz
+xattr -d com.apple.quarantine dino-<version>-aarch64-macos/dino   # only after a browser download
+install -m755 dino-<version>-aarch64-macos/dino ~/.local/bin/
+```
+
+- **Quarantine:** dino isn't notarized by Apple, so macOS refuses to start a copy downloaded with a browser ("cannot be verified") until `xattr` removes the mark. `curl` doesn't add one.
+- **Tools:** Zig 0.17.1 from [ziglang.org](https://ziglang.org/download/), and `brew install cmake ninja`.
+- **Running other targets:** `macos-x86_64` runs on Apple silicon through Rosetta (`softwareupdate --install-rosetta --agree-to-license`), and `win64` through Homebrew's wine (`brew install --cask wine-stable`). The Linux targets only build: qemu on macOS emulates whole machines, not single programs. Run them in [the Docker image](#the-docker-image).
 
 `dino` drives two tools that must be on your `PATH`:
 

@@ -248,11 +248,34 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     // executed, and the same two for a cwd that can't be entered.
     // posix_spawnp takes char *const[] for history's sake (as execv does) and
     // never writes through it.
-    char *const *args = (char *const *)(uintptr_t)argv;
-    char *const *env  = merged ? (char *const *)(uintptr_t)merged
-         : opts && opts->env   ? (char *const *)(uintptr_t)opts->env
-                               : environ;
-    rc                = posix_spawnp(&pid, argv[0], &actions, &attr, args, env);
+    char *const *args    = (char *const *)(uintptr_t)argv;
+    char *const *env     = merged ? (char *const *)(uintptr_t)merged
+            : opts && opts->env   ? (char *const *)(uintptr_t)opts->env
+                                  : environ;
+    const char  *program = argv[0];
+#ifdef __APPLE__
+    // macOS 15 looks for a relative path from this process's directory, not
+    // the child's (newer releases follow the chdir), so join the two.
+    char *joined = NULL;
+    if (opts && opts->cwd && program[0] != '/' && strchr(program, '/'))
+    {
+        size_t dir = strlen(opts->cwd), len = strlen(program);
+        joined = malloc(dir + len + 2);
+        if (!joined)
+        {
+            rc = ENOMEM;
+            goto failed;
+        }
+        memcpy(joined, opts->cwd, dir);
+        joined[dir] = '/';
+        memcpy(joined + dir + 1, program, len + 1);
+        program = joined;
+    }
+#endif
+    rc = posix_spawnp(&pid, program, &actions, &attr, args, env);
+#ifdef __APPLE__
+    free(joined);
+#endif
     if (rc == 0)
     {
         *process = TO_HANDLE(pid);

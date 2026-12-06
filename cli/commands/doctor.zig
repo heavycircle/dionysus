@@ -109,7 +109,15 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     ctx.print("\nRunners for `dino run` and `dino test` (optional):\n", .{});
     for (targets.known) |t| {
         switch (targets.runnerFor(t)) {
-            .native => report(ctx, true, t.name, "native"),
+            .native => if (t.os == .macos and t.arch != builtin.cpu.arch)
+                // Running needs Rosetta, which macOS offers to install only when
+                // a program needs it, and never in a terminal with no window.
+                if (ctx.exists(rosetta))
+                    report(ctx, true, t.name, "Rosetta")
+                else
+                    report(ctx, false, t.name, "Rosetta not installed; softwareupdate --install-rosetta --agree-to-license")
+            else
+                report(ctx, true, t.name, "native"),
             .qemu => |name| if (ctx.findProgram(ctx.sprint("{s}-static", .{name})) orelse ctx.findProgram(name)) |p|
                 report(ctx, true, t.name, p)
             else
@@ -121,7 +129,13 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
                 report(ctx, true, t.name, if (t.arch == .x86) ctx.sprint("{s} (needs its 32-bit support, which isn't checked)", .{p}) else p)
             else
                 report(ctx, false, t.name, "wine not found"),
-            .unsupported => report(ctx, false, t.name, "cannot run on this host"),
+            // Not a fault of this machine's setup, so not MISS.
+            .unsupported => if (builtin.os.tag == .macos and t.os == .linux)
+                buildOnly(ctx, t.name, "build only (no qemu-user on macOS)")
+            else if (t.os == .macos and builtin.os.tag != .macos)
+                buildOnly(ctx, t.name, "build only (runs on a Mac)")
+            else
+                report(ctx, false, t.name, "cannot run on this host"),
         }
     }
 
@@ -155,9 +169,15 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     return 1;
 }
 
+const rosetta = "/Library/Apple/usr/libexec/oah/libRosettaRuntime";
+
+fn buildOnly(ctx: *Ctx, name: []const u8, detail: []const u8) void {
+    ctx.print("  [ -- ] {s:<12} {s}\n", .{ name, detail });
+}
+
 fn report(ctx: *Ctx, ok: bool, name: []const u8, detail: []const u8) void {
     const status = if (ok) ctx.paint(.success, " ok ", 0) else ctx.paint(.failure, "MISS", 0);
-    ctx.print("  [{s}] {s:<10} {s}\n", .{ status, name, detail });
+    ctx.print("  [{s}] {s:<12} {s}\n", .{ status, name, detail });
 }
 
 /// What the tool prints for its version, or null when it can't be started or
