@@ -66,7 +66,7 @@ int main(void)
 - **Sockets only on Windows.** `WSAPoll` and Winsock's `select` take sockets, not pipes, files or the console. Wait on a pipe with [`dino_pipe_wait`](pipe.md), or on pipes, processes and sockets together with the [event loop](event.md).
 - **A failed non-blocking connect:** wait for the socket to become writable with `poll`, then read the result with [`dino_socket_error`](network.md). With `select`, Windows reports the failure in the exception set only, so watch both the write and exception sets.
 - **Signals:** on Linux a signal handler makes `poll` and `select` return `-1` with `EINTR`, even with `SA_RESTART`. Loop on it, recomputing the timeout; Windows has no signals.
-- **`select`'s limits:** Linux's `fd_set` holds descriptors below `FD_SETSIZE` (1024) and Windows' holds at most 64 sockets, whatever their values. `poll` has neither limit.
+- **`select`'s limits:** Linux's and macOS's `fd_set` holds descriptors below `FD_SETSIZE` (1024) and Windows' holds at most 64 sockets, whatever their values. `poll` has neither limit.
 - **Old Windows:** before Windows 10 version 2004, `WSAPoll` didn't report a failed connect at all; use the event loop, or a timeout and `dino_socket_error`, if that matters.
 - **Opting out:** `DINO_NO_LIBC_SHIMS` leaves the SDK's Windows `poll()` out, for a project with its own (see [dino vs libc](libc.md)).
 

@@ -1,7 +1,7 @@
 # The dino SDK
 
-The `dino_*` API is a small C portability layer over the places where Linux (musl) and Windows
-(MinGW-w64) disagree. Code written against it builds and behaves the same on all 13 targets.
+The `dino_*` API is a small C portability layer over the places where Linux (musl), macOS and Windows
+(MinGW-w64) disagree. Code written against it builds and behaves the same on all 15 targets.
 Everywhere else (strings, memory, `printf`, files through `stdio.h`) you use the C library as
 usual; [dino vs libc](libc.md) says which is which.
 
@@ -53,7 +53,7 @@ These hold across every module, so each page only mentions exceptions.
 
 **Handles.** Sockets, pipes, processes and event loops are opaque handles (`dino_socket_t`, `dino_pipe_t`, ...). Each kind is its own C type, so passing a pipe where a socket is expected, or swapping two arguments, fails to compile. Each type has an invalid value, `DINO_INVALID_SOCKET`, `DINO_INVALID_PIPE` and so on, which functions return on failure and which you can use to mean "none". Compare against the named constant rather than 0: `DINO_INVALID_SOCKET` is all bits set, not zero.
 
-`dino_socket_t` is the one integer among them: it is the operating system's socket (an `int` descriptor on Linux, a `SOCKET` on Windows), so it goes straight to the POSIX socket calls. Pass it through a `void *` (event-loop userdata) as `(void *)(intptr_t)sock`. The other handles are pointers; keep them in variables of their own type, and pass them through a `void *` with a cast back to that type.
+`dino_socket_t` is the one integer among them: it is the operating system's socket (an `int` descriptor on Linux and macOS, a `SOCKET` on Windows), so it goes straight to the POSIX socket calls. Pass it through a `void *` (event-loop userdata) as `(void *)(intptr_t)sock`. The other handles are pointers; keep them in variables of their own type, and pass them through a `void *` with a cast back to that type.
 
 **Names.** Everything the SDK defines starts with `dino_` (functions and types) or `DINO_` (macros and constants), followed by the thing acted on: `dino_socket_send`, `dino_event_add_timer`, `dino_cond_timedwait`. Types end in `_t`. Names with a double underscore (`dino__*`, `DINO__*`) are internal.
 

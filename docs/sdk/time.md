@@ -33,9 +33,9 @@ int main(void)
 | `void dino_sleep_us(uint64_t us)`       | Sleep for at least `us` microseconds. Uses a high-resolution timer on Windows, so short sleeps aren't rounded up to the scheduler tick where the system supports it. |
 | `uint64_t dino_time_monotonic_ns(void)` | Nanoseconds since an arbitrary fixed point. Only differences between two readings mean anything. Never goes backwards.                                               |
 
-- **Never early:** sleeps resume after signals (Linux) and early wake-ups (Windows) until the full time
+- **Never early:** sleeps resume after signals (Linux and macOS) and early wake-ups (Windows) until the full time
   has passed. They can last longer than asked, never shorter. `0` returns at once.
-- **Suspend:** the monotonic clock stops while a Linux machine is suspended and keeps counting on Windows, and sleeps and timeouts follow it: `dino_sleep_ms(60000)` across an hour of suspend returns at once on resume on Windows, and after the time still left on Linux.
+- **Suspend:** the monotonic clock stops while a Linux machine is suspended and keeps counting on Windows, and sleeps and timeouts follow it: `dino_sleep_ms(60000)` across an hour of suspend returns at once on resume on Windows, and after the time still left on Linux. macOS's monotonic clock keeps counting, as Windows' does, but a sleep or timeout under way can still last its remaining time after resume.
 - **Durations and timeouts** come from the monotonic clock. The wall clock can jump when the time is
   set or synchronized.
 - **Wall-clock time** comes from the C library, the same on every target: `time()` or C11 `timespec_get(&ts, TIME_UTC)`, then `gmtime_r`/`localtime_r` and `strftime` for calendar dates (see [dino vs libc](libc.md)).

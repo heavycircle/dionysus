@@ -2,7 +2,7 @@
 
 `#include <dino/core/error.h>` · `dino_core`
 
-Every SDK function reports failure through its return value: `-1`, or the `DINO_INVALID_*` value of a handle. `dino_error()` says why, with the same codes on Linux and Windows, where the operating systems use `errno`, `GetLastError()` and `WSAGetLastError()` with three different sets of numbers.
+Every SDK function reports failure through its return value: `-1`, or the `DINO_INVALID_*` value of a handle. `dino_error()` says why, with the same codes on every platform, where the operating systems use `errno` (numbered differently on Linux and macOS), `GetLastError()` and `WSAGetLastError()`.
 
 ```c
 int n = dino_socket_recvfrom(sock, buf, sizeof(buf), 0, NULL, NULL);

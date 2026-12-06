@@ -3,15 +3,15 @@
 `#include <dino/core/process.h>` · `dino_core`
 
 Run other programs, talk to them through their stdin, stdout and stderr, and collect their exit
-codes. On Linux this is `posix_spawn` and `waitpid`; on Windows, `CreateProcess`. The differences
+codes. On Linux and macOS this is `posix_spawn` and `waitpid`; on Windows, `CreateProcess`. The differences
 that matter are handled for you:
 
 - **Arguments** reach the child exactly as given. Windows has no argument array, only one command
   line, so the SDK quotes each argument by the rules the child's C runtime uses to split it again. The exception is a Windows program that reads its command line itself; `cmd.exe` is one, as described under the function table below.
-- **How it ended** comes back the same way, as a `dino_process_status_t`: `signal` is `0` when the program exited and `code` is its exit code (`0`-`255` on Linux, the full 32-bit value on Windows). A signal on Linux, or a crash on Windows, sets `signal` to the matching `<signal.h>` number (`SIGSEGV` for an access violation, ...), so `if (status.signal)` is a portable crash test. After `dino_process_kill`, both platforms report `signal` `9` and `code` `DINO_EXIT_KILLED` (137).
+- **How it ended** comes back the same way, as a `dino_process_status_t`: `signal` is `0` when the program exited and `code` is its exit code (`0`-`255` on Linux and macOS, the full 32-bit value on Windows). A signal on Linux and macOS, or a crash on Windows, sets `signal` to the matching `<signal.h>` number (`SIGSEGV` for an access violation, ...), so `if (status.signal)` is a portable crash test. After `dino_process_kill`, both platforms report `signal` `9` and `code` `DINO_EXIT_KILLED` (137).
 - **Inheritance:** the child gets only its stdin, stdout and stderr, never the parent's other files,
   sockets or pipes. That includes descriptors you opened yourself without close-on-exec: on Linux
-  the SDK closes them in the child by listing `/proc/self/fd`, or, without `/proc` (a chroot, an initramfs, a container that doesn't mount it), by checking every descriptor up to the limit, which is slower. One another thread opens during the spawn can still get through. On Windows the SDK's own spawns are airtight, but a `CreateProcess` with inheritance on another thread outside the SDK (`system()`, `_popen`, a library) can inherit the child's pipe ends while a spawn runs; the pipe then sees no end of file until that program exits.
+  the SDK closes them in the child by listing `/proc/self/fd`, or, without `/proc` (a chroot, an initramfs, a container that doesn't mount it), by checking every descriptor up to the limit, which is slower. One another thread opens during the spawn can still get through. macOS closes everything the spawn doesn't name itself (`POSIX_SPAWN_CLOEXEC_DEFAULT`), so nothing gets through there. On Windows the SDK's own spawns are airtight, but a `CreateProcess` with inheritance on another thread outside the SDK (`system()`, `_popen`, a library) can inherit the child's pipe ends while a spawn runs; the pipe then sees no end of file until that program exits.
 - **Console windows:** on Windows, a parent without a console (a GUI program, a service) starts console programs without a window of their own, instead of flashing one per child.
 
 The program you run is still platform-specific: there's no `/bin/sh` on Windows. For a shell command, `dino_process_run_shell` picks the shell (`/bin/sh -c --` or `cmd.exe /d /s /v:OFF /c`), so a command both shells read the same way, like the one below, needs no `#ifdef`.
@@ -140,7 +140,7 @@ dino_process_wait(child, &status);
   dino_pipe_close(w);
   ```
 
-- **Wait for every process exactly once,** or detach it. On Linux an unwaited child stays a zombie. `dino_process_detach` hands it to the SDK, which reaps it (with a small thread per detached child on Linux, until it ends).
+- **Wait for every process exactly once,** or detach it. On Linux and macOS an unwaited child stays a zombie. `dino_process_detach` hands it to the SDK, which reaps it (with a small thread per detached child on Linux and macOS, until it ends).
 - **A handle is dead after a successful wait.** It is the raw process ID (a `HANDLE` on Windows), and the system may give that ID to another process, so a `dino_process_kill` or a second wait on it can reach a stranger. Set it to `DINO_INVALID_PROCESS` right after the wait, and have cleanup paths kill only a handle that isn't:
 
   ```c
@@ -153,8 +153,8 @@ dino_process_wait(child, &status);
   }
   ```
 
-- **Signals the parent ignores stay ignored** in the child on Linux, as POSIX says (that is how `nohup` works), except `SIGPIPE`, which the child gets at its default; no signal is blocked in it. A parent that ignores `SIGINT` starts children that ignore it too.
-- **Leave `SIGCHLD` alone, and let nothing else wait for the child** (Linux). If the program ignores `SIGCHLD` (`SIG_IGN` or `SA_NOCLDWAIT`), or other code in it calls `wait()` or `waitpid(-1, ...)`, the exit status goes there. Every wait then returns `-1` although the child ran, `dino_process_run` included, and the exit code is lost. The process ID may also be reused by then, so don't `dino_process_kill` that handle afterwards.
+- **Signals the parent ignores stay ignored** in the child on Linux and macOS, as POSIX says (that is how `nohup` works), except `SIGPIPE`, which the child gets at its default; no signal is blocked in it. A parent that ignores `SIGINT` starts children that ignore it too.
+- **Leave `SIGCHLD` alone, and let nothing else wait for the child** (Linux and macOS). If the program ignores `SIGCHLD` (`SIG_IGN` or `SA_NOCLDWAIT`), or other code in it calls `wait()` or `waitpid(-1, ...)`, the exit status goes there. Every wait then returns `-1` although the child ran, `dino_process_run` included, and the exit code is lost. The process ID may also be reused by then, so don't `dino_process_kill` that handle afterwards.
 - **Killing ends one process, not what it started.** `dino_process_kill` and the timeout of `dino_process_run` end the process you spawned. Programs it started keep running: whatever a `sh -c` command launched without `exec`, and everything a `.bat` or `.cmd` file started, because the process you hold there is the `cmd.exe` that runs the script. To end them too, spawn with `new_group` and use `dino_process_kill_tree` ([stopping a child](#stopping-a-child-and-what-it-started)).
 - **A watchdog doesn't kill from another thread.** While one thread is in `dino_process_wait`, a `dino_process_kill` from another can land after the wait ended the process, and reach whatever got its ID next. Wait with `dino_process_wait_timeout` instead, and kill from that thread when the time runs out.
 - **`cmd.exe` and quotes:** `cmd.exe` parses its command line itself and doesn't understand the `\"` that the SDK's quoting produces. `{ "cmd.exe", "/d", "/c", command, NULL }` works as long as `command` contains no `"`; a command with a quoted path in it (`dir "C:\Program Files"`) arrives mangled. Use `dino_process_run_shell`, which passes the line as written.
@@ -177,7 +177,7 @@ dino_process_wait(child, &status);
 
 Set `new_group` in the spawn options to give the child and everything it starts a group of their own (since 1.2). Then:
 
-- **`dino_process_terminate(p)`** asks every process in the group to stop: `SIGTERM` on Linux, `CTRL_BREAK_EVENT` on Windows. A child that wants to clean up first reacts as [the event loop docs](event.md#stopping-on-ctrl-c-sigterm-or-a-closed-console) show; one that doesn't ends at once (on Windows, as a Ctrl-C would end it: `status.signal` is `SIGINT`).
+- **`dino_process_terminate(p)`** asks every process in the group to stop: `SIGTERM` on Linux and macOS, `CTRL_BREAK_EVENT` on Windows. A child that wants to clean up first reacts as [the event loop docs](event.md#stopping-on-ctrl-c-sigterm-or-a-closed-console) show; one that doesn't ends at once (on Windows, as a Ctrl-C would end it: `status.signal` is `SIGINT`).
 - **`dino_process_kill_tree(p)`** ends the whole group at once, as `dino_process_kill` ends one process. Its status is the same: `signal` `9`, `code` `DINO_EXIT_KILLED`.
 
 Ask first, and kill what's left after a grace period:
@@ -196,10 +196,10 @@ if (dino_process_wait_timeout(p, 5000, &status) == DINO_TIMEOUT)
 }
 ```
 
-- **The group is a process group on Linux, and a process group plus a job object on Windows.** On Linux a descendant that leaves the group (`setsid`, as daemons do) survives `dino_process_kill_tree`; on Windows nothing leaves the job.
+- **The group is a process group on Linux and macOS, and a process group plus a job object on Windows.** On Linux and macOS a descendant that leaves the group (`setsid`, as daemons do) survives `dino_process_kill_tree`; on Windows nothing leaves the job.
 - **The terminal's Ctrl-C no longer reaches the group,** on either platform: the parent decides when it stops.
-- **On Linux, a child in its own group that reads the terminal is stopped** (`SIGTTIN`), since the terminal belongs to the parent's group. Give it `DINO_STDIO_NULL` or a pipe for stdin.
-- **Without `new_group`,** `dino_process_terminate` sends `SIGTERM` to the child alone on Linux, and fails with `DINO_ENOTSUP` on Windows, which can only ask a whole group. `dino_process_kill_tree` fails with `DINO_EINVAL`.
+- **On Linux and macOS, a child in its own group that reads the terminal is stopped** (`SIGTTIN`), since the terminal belongs to the parent's group. Give it `DINO_STDIO_NULL` or a pipe for stdin.
+- **Without `new_group`,** `dino_process_terminate` sends `SIGTERM` to the child alone on Linux and macOS, and fails with `DINO_ENOTSUP` on Windows, which can only ask a whole group. `dino_process_kill_tree` fails with `DINO_EINVAL`.
 - **Windows needs a console** to send `CTRL_BREAK_EVENT`: in a program without one (a GUI program, a service), `dino_process_terminate` fails with `DINO_ENOTSUP`. Use `dino_process_kill_tree`.
 
 ## This process and the environment

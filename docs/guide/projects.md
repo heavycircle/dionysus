@@ -116,7 +116,7 @@ Everything links statically (on Windows, all but the system's C runtime DLL), so
   they're built for the host and usually not static. Build such libraries from source as part of the
   project, or register them as organization libraries. So that a host copy isn't picked up by mistake, `find_package`, `find_library`, `find_path` and pkg-config don't search the host's system directories (`/usr/include`, `/usr/lib`, ...) at all: they report the package missing. A library you built for the target is found through `CMAKE_PREFIX_PATH`, or the `HINTS`/`PATHS` of the call, as usual. `find_program` still finds host tools on `PATH`.
 - **Windows resources:** a `.rc` file (an icon, version information) in a Windows target's sources is compiled with zig's resource compiler; no host `windres` is needed. A manifest of your own needs `DINO_NO_UTF8_MANIFEST` (see [UTF-8 on Windows](../sdk/fs.md#utf-8-on-windows)).
-- **LTO:** `CMAKE_INTERPROCEDURAL_OPTIMIZATION` (or the `INTERPROCEDURAL_OPTIMIZATION` property) works, static libraries included: they are archived with zig's own archiver.
+- **LTO:** `CMAKE_INTERPROCEDURAL_OPTIMIZATION` (or the `INTERPROCEDURAL_OPTIMIZATION` property) works, static libraries included: they are archived with zig's own archiver. Not for macOS targets: zig's Mach-O linker can't do LTO, and the link fails with "LTO requires using LLD".
 
 ## Platform-specific code
 

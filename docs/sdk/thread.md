@@ -2,7 +2,7 @@
 
 `#include <dino/core/thread.h>` · `dino_core`
 
-Threads, mutexes and condition variables are plain **pthreads** on every target: musl's on Linux and winpthreads on Windows, which zig links statically with no flag. Write `pthread_create`, `pthread_mutex_lock`, `pthread_cond_wait`, `pthread_once` and C11 atomics as on Linux. They behave the same on all 13 targets.
+Threads, mutexes and condition variables are plain **pthreads** on every target: musl's on Linux, the system's on macOS and winpthreads on Windows, which zig links statically with no flag. Write `pthread_create`, `pthread_mutex_lock`, `pthread_cond_wait`, `pthread_once` and C11 atomics as on Linux. They behave the same on all 15 targets.
 
 The SDK adds two things pthreads can't do the same way everywhere: a condition-variable wait with a timeout that follows the monotonic clock, and the calling thread's OS ID.
 
@@ -61,15 +61,15 @@ int main(void)
 
 ## Why these two
 
-- **Timed waits:** `pthread_cond_timedwait` takes an absolute deadline on the wall clock unless the condition variable was set to `CLOCK_MONOTONIC` with `pthread_condattr_setclock`, which Windows refuses (`EINVAL`). On the wall clock, setting the time moves the deadline. `dino_cond_timedwait` uses the monotonic clock on Linux and winpthreads' relative wait on Windows.
+- **Timed waits:** `pthread_cond_timedwait` takes an absolute deadline on the wall clock unless the condition variable was set to `CLOCK_MONOTONIC` with `pthread_condattr_setclock`, which Windows refuses (`EINVAL`) and macOS doesn't have. On the wall clock, setting the time moves the deadline. `dino_cond_timedwait` uses the monotonic clock on Linux, and a relative wait on macOS (`pthread_cond_timedwait_relative_np`) and Windows (winpthreads').
 - **Thread IDs:** `pthread_t` isn't an integer on every target, and `gettid` is Linux-only.
 
 ## Notes
 
 - **Size on Windows:** winpthreads adds about 8–10 KB to a Windows program that uses pthreads. The SDK's own code uses the Win32 API directly, so a program that never calls pthreads doesn't carry it.
-- **Stack size:** a thread's default stack is 128 KiB with musl and 16 MiB on Windows, so deep recursion that works on Windows can overflow on Linux. Set it with `pthread_attr_setstacksize`, or keep large buffers on the heap.
+- **Stack size:** a thread's default stack is 128 KiB with musl, 512 KiB on macOS and 16 MiB on Windows, so deep recursion that works on Windows can overflow on Linux or macOS. Set it with `pthread_attr_setstacksize`, or keep large buffers on the heap.
 - **Thread-local storage:** `_Thread_local` works on every target.
 - **Read/write locks and semaphores:** `pthread_rwlock_*` and `sem_*` (`semaphore.h`) work on every target too. The SDK has no wrapper for them, nor for thread names or the ID of another thread.
-- **C11 `<threads.h>`** exists on Linux only; MinGW has none. Use pthreads.
+- **C11 `<threads.h>`** exists on Linux only; macOS and MinGW have none. Use pthreads.
 
 See also: [`examples/thread_example`](../../examples/thread_example/main.c), [`examples/mutex_example`](../../examples/mutex_example/main.c).

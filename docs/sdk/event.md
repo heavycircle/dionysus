@@ -3,7 +3,7 @@
 `#include <dino/core/event.h>` · `dino_core`
 
 One thread waits on any number of sockets, pipes, child processes and timers, and handles whichever
-are ready. It's built on epoll on Linux and on an I/O completion port on Windows, so a wait costs the
+are ready. It's built on epoll on Linux, kqueue on macOS and an I/O completion port on Windows, so a wait costs the
 same with ten sockets or ten thousand, unlike [`poll`](io.md).
 
 ## How it works
@@ -117,22 +117,23 @@ and a client each with their own loop, holding 1000 connections at once.
 
 ## Events
 
-| Flag                 | Means                                                         | `userdata`    |
-| -------------------- | ------------------------------------------------------------- | ------------- |
-| `DINO_EVENT_READ`    | data to read, a connection to accept, or end of stream        | the item's    |
-| `DINO_EVENT_WRITE`   | a send won't block, or a non-blocking `connect` finished      | the item's    |
-| `DINO_EVENT_ERROR`   | an error on the socket; always reported                       | the item's    |
-| `DINO_EVENT_HANGUP`  | the peer closed or shut down its side: a read returns 0       | the item's    |
-| `DINO_EVENT_TIMER`   | a timer fired                                                 | the timer's   |
-| `DINO_EVENT_EXIT`    | a watched process ended                                       | the process's |
-| `DINO_EVENT_WAKE`    | another thread called `dino_event_wake`                       | `NULL`        |
-| `DINO_EVENT_ONESHOT` | (interest only) report once, then disarm until the next `mod` |               |
+| Flag                 | Means                                                                                                   | `userdata`    |
+| -------------------- | ------------------------------------------------------------------------------------------------------- | ------------- |
+| `DINO_EVENT_READ`    | data to read, a connection to accept, or end of stream                                                  | the item's    |
+| `DINO_EVENT_WRITE`   | a send won't block, or a non-blocking `connect` finished                                                | the item's    |
+| `DINO_EVENT_ERROR`   | an error on the socket; always reported                                                                 | the item's    |
+| `DINO_EVENT_HANGUP`  | the peer closed or shut down its side: a read returns 0                                                 | the item's    |
+| `DINO_EVENT_TIMER`   | a timer fired                                                                                           | the timer's   |
+| `DINO_EVENT_EXIT`    | a watched process ended                                                                                 | the process's |
+| `DINO_EVENT_WAKE`    | another thread called `dino_event_wake`                                                                 | `NULL`        |
+| `DINO_EVENT_ONESHOT` | (interest only) report once, then disarm until the next `mod` (on macOS, once per direction: see below) |               |
 
-`READ` and `WRITE` are reported only for a socket watched for them. `ERROR` comes whenever it happens. `HANGUP` comes with `READ` when the socket is watched for it, so a handler that only looks at `READ` still finds the end of the stream with a `recv` that returns `0`. Like `READ`, `HANGUP` is level-triggered: every wait reports it again until the socket is deleted (or disarmed with `ONESHOT`), so stop watching a socket once its peer is gone. A socket watched for neither `READ` nor `WRITE` (`events` of `0`) reports a reset (`ERROR | HANGUP`) but not a peer that only closed or shut down its side: that lasts, and would end every wait at once. Two cases still differ by platform:
+`READ` and `WRITE` are reported only for a socket watched for them. `ERROR` comes whenever it happens. `HANGUP` comes with `READ` when the socket is watched for it, so a handler that only looks at `READ` still finds the end of the stream with a `recv` that returns `0`. Like `READ`, `HANGUP` is level-triggered: every wait reports it again until the socket is deleted (or disarmed with `ONESHOT`), so stop watching a socket once its peer is gone. A socket watched for neither `READ` nor `WRITE` (`events` of `0`) reports a reset (`ERROR | HANGUP`) but not a peer that only closed or shut down its side: that lasts, and would end every wait at once. A few cases differ by platform, each as that system reports it:
 
-- A refused non-blocking `connect` reports `ERROR` (with `WRITE`, if watched for it), and on Linux `HANGUP`, and `READ` if watched for it, too. Read the reason with `dino_socket_error`.
+- A refused non-blocking `connect` reports `ERROR` (with `WRITE`, if watched for it), and on Linux and macOS `HANGUP`, and `READ` if watched for it, too. Read the reason with `dino_socket_error`.
 - A socket that is neither connected, connecting nor listening reports `HANGUP` at once on Linux
-  (with `WRITE`, if watched for it) and nothing on Windows. Add a socket after `connect` or `listen`.
+  (with `WRITE`, if watched for it) and nothing on macOS and Windows. Add a socket after `connect` or `listen`.
+- `ONESHOT` on a socket watched for both `READ` and `WRITE` disarms the whole socket on Linux and Windows after its first event. kqueue watches the two directions separately, so on macOS each fires once: a `READ` event can be followed by one `WRITE` event before the next `mod`, never two of the same. A handler that watches one direction at a time sees no difference.
 
 ## Functions
 
@@ -163,7 +164,7 @@ The other functions return `0` on success and `-1` on error (adding an item twic
   yet reported merge into one. It is safe in a signal handler, so a `SIGINT` handler can stop a loop ([stopping on Ctrl-C](#stopping-on-ctrl-c-sigterm-or-a-closed-console)); save and restore `errno` around it.
 - **Several threads on one loop:** add sockets with `DINO_EVENT_ONESHOT`, so one event goes to one
   thread, and rearm each with `dino_event_mod_socket` once that thread has handled it. Without
-  `ONESHOT`, one ready socket wakes every waiting thread on Linux but only one on Windows.
+  `ONESHOT`, one ready socket wakes every waiting thread on Linux, possibly several on macOS, but only one on Windows.
   On Windows a socket or pipe that was reported is watched again only when a thread next calls `dino_event_wait`; a thread already blocked in a wait doesn't pick it up. If the thread that got the event never waits again, nobody is told about that item again.
 - **Deleting while another thread waits:** after a `del` (or `dino_event_del_timer`) returns, no wait
   that starts later reports the item. A wait already running in another thread may still return
@@ -225,7 +226,7 @@ sigaction(SIGHUP, &sa, NULL);  // the terminal closed
 #endif
 ```
 
-- **What stops it:** Ctrl-C, `SIGTERM` and `SIGHUP` on Linux; Ctrl-C, Ctrl-Break, closing the console window, logoff and shutdown on Windows.
+- **What stops it:** Ctrl-C, `SIGTERM` and `SIGHUP` on Linux and macOS; Ctrl-C, Ctrl-Break, closing the console window, logoff and shutdown on Windows.
 - **Why not `signal()` on Windows:** MinGW's `signal()` sees Ctrl-C (`SIGINT`) and Ctrl-Break (`SIGBREAK`) only, and nothing sends `SIGTERM`. Closing the console window ends the program without any signal; only `SetConsoleCtrlHandler` gets a say.
 - **A second Ctrl-C** while the cleanup runs wakes the loop again and is otherwise ignored. To make it force the exit, count the calls in the handler and `_exit(1)` on the second.
 - **Without an event loop,** set a `volatile sig_atomic_t` flag in the handler instead and check it in your main loop ([libc](libc.md)).
@@ -240,7 +241,7 @@ sigaction(SIGHUP, &sa, NULL);  // the terminal closed
   it exists. Keep each pipe end in one loop.
 - **Processes:** `dino_event_add_process` reports the exit once. Then `dino_event_del_process` it and
   `dino_process_wait` for the exit code, which returns at once. On Linux this needs kernel 5.3 or
-  later (pidfds).
+  later (pidfds); macOS watches the process itself (`EVFILT_PROC`).
 
 ## Feeding a child's stdin, and reading stdin
 
@@ -271,7 +272,7 @@ static void *read_stdin(void *arg) // the thread
 
 ## Pitfalls
 
-- **Delete before closing.** Remove a socket or pipe from the loop (`del`) before closing it. A socket closed while still in a loop is dropped from it without an event, on both platforms, and a later `del` for it usually returns `-1`. On Windows the loop only notices the close during a wait, and never for a `ONESHOT` socket that already fired: until then a new socket that happens to get the same handle value can't be added. A pipe closed while in a loop may still be reported on Windows, as an error and with its old userdata, so never free the userdata of something you haven't deleted.
+- **Delete before closing.** Remove a socket or pipe from the loop (`del`) before closing it. A socket closed while still in a loop is dropped from it without an event, on every platform, and a later `del` for it usually returns `-1`. On Windows the loop only notices the close during a wait, and never for a `ONESHOT` socket that already fired: until then a new socket that happens to get the same handle value can't be added. A pipe closed while in a loop may still be reported on Windows, as an error and with its old userdata, so never free the userdata of something you haven't deleted.
 - **A failed `mod` changes nothing.** The item keeps the events and userdata it had.
 - **Non-blocking sockets.** Make sockets non-blocking (`dino_socket_set_nonblocking`) when one event
   may not cover everything you'll read or accept: keep calling until it fails with [`dino_error()`](error.md) of `DINO_EAGAIN`, as `examples/event_example` does for `accept`. Any other code is a real failure. `DINO_EMFILE` from `accept` means the process is out of descriptors while the connection is still waiting: the listener stays ready, so stop watching it for a moment instead of spinning.
