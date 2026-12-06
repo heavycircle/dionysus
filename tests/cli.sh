@@ -1921,8 +1921,10 @@ UTEST_MAIN()
 C
     dino test main_test.c >out 2>&1 || { cat out; return 1; }
     grep -Eq '100% tests passed(, 0 tests failed)? out of 1' out || { cat out; return 1; }
-    dino test >out 2>&1 && return 1
-    grep -q 'still live at exit' out || { cat out; return 1; }
+    if [[ $(uname -s) == Linux ]]; then # the leak checker's
+        dino test >out 2>&1 && return 1
+        grep -q 'still live at exit' out || { cat out; return 1; }
+    fi
     dino test main.c >out 2>&1 && return 1
     grep -q "main.c isn't a test" out || { cat out; return 1; }
     dino test -R sum main_test.c >/dev/null 2>&1
