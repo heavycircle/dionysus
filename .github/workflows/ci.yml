@@ -214,8 +214,30 @@ jobs:
           tags: dionysus:ci
           cache-from: type=gha
 
+      # Zig builds a target's C library the first time it links for it, which
+      # is most of cli.sh's time on an empty cache. Only main saves, and a run
+      # that found nothing to restore: the repository's cache space is nearly
+      # all Docker layers.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: zig-cache
+        with:
+          path: ${{ runner.temp }}/zig-cache
+          key: zig-cli-${{ hashFiles('Dockerfile') }}-${{ github.run_id }}
+          restore-keys: zig-cli-${{ hashFiles('Dockerfile') }}-
+
       - name: dino command line
-        run: docker run --rm -v "$PWD:/repo:ro" dionysus:ci /repo/tests/cli.sh
+        run: |
+          # Written by the image's user, not the runner's.
+          mkdir -p "$RUNNER_TEMP/zig-cache"
+          chmod -R a+rwX "$RUNNER_TEMP/zig-cache"
+          docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/zig-cache:/zig-cache" \
+              -e ZIG_GLOBAL_CACHE_DIR=/zig-cache dionysus:ci /repo/tests/cli.sh
+
+      - if: ${{ !cancelled() && (github.event_name == 'push' || steps.zig-cache.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zig-cache
+          key: ${{ steps.zig-cache.outputs.cache-primary-key }}
 
   docker:
     runs-on: ${{ matrix.os }}
@@ -342,7 +364,8 @@ jobs:
   # tests only, to catch an OS change under binaries built for 15.
   macos:
     runs-on: ${{ matrix.os }}
-    # cli.sh alone takes about 40 minutes on a hosted Mac.
+    # cli.sh alone takes about 40 minutes on a hosted Mac when the zig cache
+    # is empty, after a zig upgrade or an eviction.
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -370,9 +393,18 @@ jobs:
           echo "$prefix/opt/gnu-sed/libexec/gnubin" >>"$GITHUB_PATH"
           echo "$prefix/bin" >>"$GITHUB_PATH"
           echo "$PWD/zig-out/bin" >>"$GITHUB_PATH"
+          echo "ZIG_GLOBAL_CACHE_DIR=$RUNNER_TEMP/zig-cache" >>"$GITHUB_ENV"
           if [[ ${{ matrix.target }} == macos-x86_64 ]]; then
               softwareupdate --install-rosetta --agree-to-license
           fi
+
+      # As in the cli job.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: zig-cache
+        with:
+          path: ${{ runner.temp }}/zig-cache
+          key: zig-${{ matrix.name }}-${{ hashFiles('.github/actions/setup-zig/action.yml') }}-${{ github.run_id }}
+          restore-keys: zig-${{ matrix.name }}-${{ hashFiles('.github/actions/setup-zig/action.yml') }}-
 
       - run: zig build
       - if: matrix.all
@@ -394,3 +426,9 @@ jobs:
       - name: dino itself
         if: matrix.all && matrix.target == 'macos-arm64'
         run: tests/cli.sh
+
+      - if: ${{ !cancelled() && (github.event_name == 'push' || steps.zig-cache.outputs.cache-matched-key == '') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/zig-cache
+          key: ${{ steps.zig-cache.outputs.cache-primary-key }}
