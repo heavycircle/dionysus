@@ -1415,6 +1415,29 @@ UTEST(event, nonblocking_connect_reports_write_once_connected)
     dino_event_loop_destroy(loop);
 }
 
+// As docs/sdk/event.md describes it: HANGUP at once on Linux, with WRITE if
+// watched for it; nothing on macOS and Windows.
+UTEST(event, unconnected_socket)
+{
+    dino_event_loop_t loop = dino_event_loop_create();
+    ASSERT_NE(DINO_INVALID_EVENT_LOOP, loop);
+    dino_socket_t s = dino_socket_create(AF_INET, SOCK_STREAM, 0);
+    ASSERT_NE(DINO_INVALID_SOCKET, s);
+    ASSERT_EQ(0, dino_event_add_socket(loop, s, DINO_EVENT_READ | DINO_EVENT_WRITE, NULL));
+    dino_event_t out[4];
+    int          n = dino_event_wait(loop, out, 4, 200);
+#ifdef __linux__
+    ASSERT_EQ(1, n);
+    EXPECT_TRUE(out[0].events & DINO_EVENT_HANGUP);
+    EXPECT_TRUE(out[0].events & DINO_EVENT_WRITE);
+#else
+    EXPECT_EQ(0, n);
+#endif
+    dino_event_del_socket(loop, s);
+    dino_socket_close(s);
+    dino_event_loop_destroy(loop);
+}
+
 static uint32_t refused_connect_events(uint32_t interest)
 {
     dino_socket_t bound;
