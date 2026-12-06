@@ -57,7 +57,7 @@ if (rename("conf.tmp", "conf") != 0)
 ```
 
 - **Open files on Windows** can't be renamed or removed while open, by this program or another, unless they were opened with delete sharing, which `fopen` doesn't do. Close the file first.
-- **Replacing a directory** with `rename` works on Linux when the destination is an empty directory; Windows refuses. Rename directories only to new names.
+- **Replacing a directory** with `rename` works on Linux and macOS when the destination is an empty directory; Windows refuses. Rename directories only to new names.
 - **Opting out:** a project with its own Windows `rename` or `remove` sets `DINO_NO_LIBC_SHIMS` before `project()` (see [projects](../guide/projects.md)).
 
 ## Writing to disk
@@ -75,8 +75,8 @@ else if (rename("conf.tmp", "conf") != 0)
     perror("save failed");
 ```
 
-- **Errors** are Linux's: `EBADF` for a descriptor that isn't open, and `EINVAL` for a pipe, socket or terminal, which have nothing to write to disk.
-- **A file open only for reading:** Linux flushes the file through it, but Windows flushes only through a descriptor that can write, and fails with `EBADF`. Call `fsync` on the descriptor that wrote.
+- **Errors** are Linux's: `EBADF` for a descriptor that isn't open, and `EINVAL` for a pipe, socket or terminal, which have nothing to write to disk. macOS 15 says `ENOTSUP` for a pipe.
+- **A file open only for reading:** Linux and macOS flush the file through it, but Windows flushes only through a descriptor that can write, and fails with `EBADF`. Call `fsync` on the descriptor that wrote.
 - **Opting out:** a project with its own Windows `fsync` (`#define fsync _commit`, say) keeps working; to leave the SDK's out, set `DINO_NO_LIBC_SHIMS` before `project()`.
 
 ## Locking a file
@@ -121,8 +121,8 @@ munmap((void *)data, (size_t)st.st_size);
 ```
 
 - **What works everywhere:** `MAP_SHARED` (changes reach the file) and `MAP_PRIVATE` (changes stay in the process) on files, `MAP_ANONYMOUS` for zeroed memory, `PROT_READ`, `PROT_WRITE`, `PROT_EXEC` and `PROT_NONE`. The offset is a multiple of the page size, `sysconf(_SC_PAGESIZE)`, on both. Windows' own views start at multiples of 64 KiB, and the SDK hides that.
-- **Within the file:** on Windows a mapping can't reach past the end of the file, and fails with `ENXIO`. Linux maps it and faults on access there. Map at most the file's size, and grow the file first (`ftruncate`, or writing to it) to map more.
-- **`munmap`** takes the address `mmap` returned. On Windows it releases the whole mapping whatever the length; Linux can release part of one. `MAP_FIXED` fails with `EINVAL` on Windows.
+- **Within the file:** on Windows a mapping can't reach past the end of the file, and fails with `ENXIO`. Linux and macOS map it and fault on access there. Map at most the file's size, and grow the file first (`ftruncate`, or writing to it) to map more.
+- **`munmap`** takes the address `mmap` returned. On Windows it releases the whole mapping whatever the length; Linux and macOS can release part of one. `MAP_FIXED` fails with `EINVAL` on Windows.
 - **`msync(addr, len, MS_SYNC)`** writes the changed pages to the file. For them to reach the disk on Windows as well, also call `fsync` on the file.
 - **While it's mapped,** Windows can't delete the file or make it shorter. Unmap it first.
 - **Opting out:** `DINO_NO_LIBC_SHIMS` before `project()` leaves the SDK's `mmap`, `munmap` and `msync` out.
@@ -157,7 +157,7 @@ if (dino_mkdir_p("out/logs/2026", 0755) != 0)
 
 ## The temporary directory and the program's own path
 
-Neither has a portable name: the temporary directory is `$TMPDIR` or `/tmp` on Linux and `%TMP%` or `%TEMP%` on Windows, and the running program's path is `/proc/self/exe` on Linux and `GetModuleFileNameW` on Windows. Both functions return like `snprintf`: they write what fits in `buf`, NUL-terminated, and return the full length, so a result at least `size` means the path was cut short.
+Neither has a portable name: the temporary directory is `$TMPDIR` or `/tmp` on Linux and macOS (where `$TMPDIR` is a private directory per user) and `%TMP%` or `%TEMP%` on Windows, and the running program's path is `/proc/self/exe` on Linux, `_NSGetExecutablePath` on macOS and `GetModuleFileNameW` on Windows. Both functions return like `snprintf`: they write what fits in `buf`, NUL-terminated, and return the full length, so a result at least `size` means the path was cut short.
 
 ```c
 char tmp[1024];
@@ -177,7 +177,7 @@ Create files in the temporary directory with `mkstemp`, or a directory with `mkd
 
 Where a program keeps its files between runs has no portable name either. Since 1.2 the SDK returns each, like `dino_path_temp`: UTF-8, without a trailing separator, and `snprintf`-style.
 
-| Function                                       | Linux                                   | Windows                                   |
+| Function                                       | Linux and macOS                         | Windows                                   |
 | ---------------------------------------------- | --------------------------------------- | ----------------------------------------- |
 | `int dino_path_home(char *buf, size_t size)`   | `$HOME`, else the user's password entry | `%USERPROFILE%`                           |
 | `int dino_path_config(char *buf, size_t size)` | `$XDG_CONFIG_HOME`, else `~/.config`    | `%APPDATA%`: follows the user on a domain |
@@ -193,8 +193,9 @@ dino_mkdir_p(dir, 0700); // may not exist yet: create it before the first save
 ```
 
 - **Settings in config, everything else in data:** a cache, a database or a log can be large, and Windows copies `%APPDATA%` to every machine the user logs on to.
+- **macOS uses the XDG paths too,** not `~/Library/Application Support`, as most command-line tools there do (Neovim, for one). `XDG_CONFIG_HOME` and `XDG_DATA_HOME` move them as on Linux.
 - **An XDG variable that's empty or relative** is ignored, as the XDG spec says, and the default under the home directory is used.
-- **Failure:** `-1` with [`dino_error()`](error.md) of `DINO_ENOENT` when there's no home: neither `HOME` nor a password entry on Linux, or the variable unset on Windows.
+- **Failure:** `-1` with [`dino_error()`](error.md) of `DINO_ENOENT` when there's no home: neither `HOME` nor a password entry on Linux and macOS, or the variable unset on Windows.
 
 ## UTF-8 on Windows
 

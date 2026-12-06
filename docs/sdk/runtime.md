@@ -5,7 +5,7 @@ No header · `dino_core`
 **There is nothing to call.** The SDK sets itself up, so a program can use any module from the first
 line of `main()`:
 
-- **Before `main()`** (Linux): any of stdin, stdout and stderr that are closed get pointed at
+- **Before `main()`** (Linux and macOS): any of stdin, stdout and stderr that are closed get pointed at
   `/dev/null` (see [`dino_fs_init`](fs.md#stdio-for-programs-the-kernel-starts)). This is linked
   into every program that links `dino_core`. It runs before the program's own constructors and the initializers of C++ globals, so files they open can't become descriptors 0-2 either. Only a constructor you give a priority of 101 or lower (`__attribute__((constructor(101)))`) can run before it.
 - **Before `main()`** (Windows): Winsock is started in any program that includes a socket header (`<sys/socket.h>`, `<netdb.h>`, `<poll.h>`, `dino/core/network.h`, ...), so `getaddrinfo` and the other POSIX socket calls work from the first line. Programs that don't touch sockets don't start it.

@@ -99,6 +99,7 @@ Release compiles your code and the SDK for size (`-Oz`). The C library's memory 
 
 - **Linux targets link for speed** (`-O2`): `memcpy` and `memset` run at glibc's speed, for under a kilobyte more per program. Linked for size they were about 20 times slower (a 4 KiB `memcpy`: 1077 ns against 50 ns).
 - **Windows targets link for size** (`-Oz`): linking for speed there adds about 14 KB of MinGW runtime to every program, a quarter of a hello world.
+- **macOS targets are unaffected:** the memory functions and allocator come from the system's libSystem, already built for speed, and a program comes out byte for byte the same either way.
 
 Choose for a project with `DINO_LINK_FOR`, `speed` or `size`, set before `project()` or passed as `dino build -- -DDINO_LINK_FOR=size`; a change takes effect on the next build.
 

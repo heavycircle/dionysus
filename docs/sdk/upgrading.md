@@ -3,6 +3,23 @@
 What changed in the SDK between versions, and how to update code that uses it. The compiler finds
 almost everything here: a removed or renamed name fails to build, and the error points at the line.
 
+## To 1.5
+
+1.5 keeps everything 1.4 had.
+
+### Changes
+
+- **`--all` covers two more targets,** `macos-arm64` and `macos-x86_64`. They build on any host, and `dino test --all` skips their tests anywhere but a Mac and says so in the summary.
+
+### New
+
+| Area    | Added                                                                                                                                                                                                                                   |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Targets | `macos-arm64` (`aarch64-macos.15.0-none`) and `macos-x86_64` (`x86_64-macos.15.0-none`), for macOS 15 and newer, linked dynamically against the system's libSystem; no leak check and no LTO ([building](../guide/building.md#targets)) |
+| Host    | dino runs on a Mac, Apple silicon or Intel, and runs `macos-x86_64` programs through Rosetta on Apple silicon ([install](../guide/install.md))                                                                                          |
+
+Where kqueue and epoll differ, the SDK keeps what macOS does rather than imitate Linux; the [event loop](event.md) lists those cases.
+
 ## To 1.4
 
 1.4 keeps everything 1.3 had.

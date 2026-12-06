@@ -1,12 +1,12 @@
 # Platform gotchas
 
-Differences between Linux and Windows that the SDK can't hide, because they're in C itself, in the
+Differences between Linux, macOS and Windows that the SDK can't hide, because they're in C itself, in the
 C library, or in how the systems work. Code that runs on one platform and fails on the other usually
 trips over one of these.
 
 ## Printing 64-bit integers
 
-`long` is 64 bits on 64-bit Linux and 32 bits on Windows, and `%ld` follows it. For `uint64_t` and
+`long` is 64 bits on 64-bit Linux and macOS and 32 bits on Windows, and `%ld` follows it. For `uint64_t` and
 `int64_t` (which the SDK returns for times, sizes and IDs), use the `inttypes.h` macros, or cast to
 `unsigned long long` and use `%llu`:
 
@@ -39,7 +39,7 @@ timestamps in ns, belong in `int64_t`/`uint64_t`, not `long`. `ftell` and `fseek
 
 ## Sockets aren't file descriptors
 
-On Linux a socket is a small integer like any file, so `read`, `write` and `close` work on it. On
+On Linux and macOS a socket is a small integer like any file, so `read`, `write` and `close` work on it. On
 Windows a socket is a `SOCKET` handle, and those calls don't. Use `recv` and `send` (or `dino_socket_send`, which never raises `SIGPIPE`), close with `dino_socket_close`, and keep sockets in `dino_socket_t` variables, not `int` (on 64-bit Windows a `SOCKET` is 64 bits). Compare against `DINO_INVALID_SOCKET`, not `-1` or 0.
 
 ## Text and binary files
@@ -64,22 +64,22 @@ stdin, stdout or stderr, so a `printf` can land in a file it opened. The SDK fix
 
 ## `SIGPIPE`
 
-On Linux, writing to a socket or pipe whose reader has gone raises `SIGPIPE`, which kills the
+On Linux and macOS, writing to a socket or pipe whose reader has gone raises `SIGPIPE`, which kills the
 process by default. `dino_socket_send` and `dino_pipe_write` return `-1` instead. Plain `write()` on
 a socket or pipe doesn't, which is one more reason to use the `dino_*` calls.
 
 ## Exit codes
 
-On Linux only the low 8 bits of an exit code survive (`exit(256)` reads as 0); Windows keeps 32 bits. Stay within 0 to 125 for codes that mean the same everywhere.
+On Linux and macOS only the low 8 bits of an exit code survive (`exit(256)` reads as 0); Windows keeps 32 bits. Stay within 0 to 125 for codes that mean the same everywhere.
 
-Tell a crash from an exit with `status.signal`, not with `status.code`: a signal on Linux, or a crash on Windows, sets `signal`, and `code` then holds each platform's own number (`128 + signal` on Linux, the `NTSTATUS` on Windows, such as `0xC0000005`). Two differences remain:
+Tell a crash from an exit with `status.signal`, not with `status.code`: a signal on Linux and macOS, or a crash on Windows, sets `signal`, and `code` then holds each platform's own number (`128 + signal` on Linux and macOS, the `NTSTATUS` on Windows, such as `0xC0000005`). Two differences remain:
 
-- **`abort()`** ends a Linux program with `SIGABRT`, but a MinGW program with exit code 3 and no signal.
+- **`abort()`** ends a Linux or macOS program with `SIGABRT`, but a MinGW program with exit code 3 and no signal.
 - **A Windows program that exits with a code that looks like an error `NTSTATUS`** (both top bits set) is reported as a crash, since Windows itself can't tell the two apart.
 
 ## Stack size
 
-Stacks differ by platform. The main thread has 8 MB on Linux and 16 MB on Windows, and a thread from `pthread_create` gets 128 KiB with musl but 16 MiB on Windows (the same reserve as the main thread), so recursion or a large local array that works on Windows can overflow on Linux. Set a thread's size with `pthread_attr_setstacksize`, and allocate big buffers with `malloc`.
+Stacks differ by platform. The main thread has 8 MB on Linux and macOS and 16 MB on Windows, and a thread from `pthread_create` gets 128 KiB with musl and 512 KiB on macOS but 16 MiB on Windows (the same reserve as the main thread), so recursion or a large local array that works on Windows can overflow on Linux or macOS. Set a thread's size with `pthread_attr_setstacksize`, and allocate big buffers with `malloc`.
 
 ## Line endings in output
 
