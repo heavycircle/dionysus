@@ -24,6 +24,18 @@ host=$(dino targets | awk '$1 == "*" { print $2; exit }')
 host_triple=$(dino targets | awk '$1 == "*" { print $3; exit }')
 [[ -n $host && -n $host_triple ]] || { echo "no host target"; exit 1; }
 
+# A second target for cases that need one but not a particular one. On a Mac
+# it's the other macOS target: there each Linux or Windows target costs about a
+# minute on first use, since CI installs zig fresh and zig re-hashes its whole
+# C library before trusting a cached one (#339).
+if [[ $(uname -s) == Darwin ]]; then
+    other=macos-x86_64
+    [[ $host == macos-x86_64 ]] && other=macos-arm64
+else
+    other=arm64
+    [[ $host == arm64 ]] && other=x86_64
+fi
+
 # Marks the case skipped: what it checks exists only on Linux (the leak
 # checker, valgrind, qemu-user, glibc, a child subreaper).
 linux_only() {
@@ -380,13 +392,13 @@ case_test_without_tests() {
 # dino clean removes only what dino built, and only the targets named.
 case_clean_scope() {
     project clean_scope
-    dino build x86_64 arm64 >/dev/null 2>&1 || return 1
+    dino build "$host" "$other" >/dev/null 2>&1 || return 1
     mkdir -p build/mine && touch build/mine/keep
     mkdir -p "$work/outside" && ln -s "$work/outside" build/link
-    dino clean arm64 >out 2>&1 || { cat out; return 1; }
-    [[ ! -e build/arm64 && -d build/x86_64 ]] || { ls build; return 1; }
+    dino clean "$other" >out 2>&1 || { cat out; return 1; }
+    [[ ! -e build/$other && -d build/$host ]] || { ls build; return 1; }
     dino clean >out 2>&1 || { cat out; return 1; }
-    [[ ! -e build/x86_64 && -e build/mine/keep && -L build/link && -d $work/outside ]] || { ls -la build; return 1; }
+    [[ ! -e build/$host && -e build/mine/keep && -L build/link && -d $work/outside ]] || { ls -la build; return 1; }
 }
 
 # -C works the same for every command, given a relative path from elsewhere.
@@ -530,6 +542,7 @@ case_cxx_config_flags() {
 
 # CMAKE_SYSTEM_PROCESSOR names the target's architecture as uname -m would.
 case_system_processor() {
+    linux_only # what toolchain.cmake sets is the same on any host; 13 targets are slow on a Mac
     project processor
     # shellcheck disable=SC2016 # for CMake to expand
     echo 'message(STATUS "processor: ${CMAKE_SYSTEM_PROCESSOR}")' >>CMakeLists.txt
@@ -547,7 +560,7 @@ case_system_processor() {
 case_compdb_one_target() {
     project compdb_one
     printf 'if(ZIG_TARGET STREQUAL %s)\n    message(FATAL_ERROR "not the host")\nendif()\n' "$host_triple" >>CMakeLists.txt
-    dino build ppc "$host" >/dev/null 2>&1 && return 1
+    dino build "$other" "$host" >/dev/null 2>&1 && return 1
     [[ ! -e compile_commands.json ]]
 }
 
@@ -2102,15 +2115,17 @@ case_cc_makefile() {
     printf '#include <stdio.h>\nint add(int, int);\nint main(void) { printf("%%d\\n", add(2, 3)); return 0; }\n' >main.c
     # shellcheck disable=SC2016 # make's variables, not the shell's
     printf 'app: main.o add.o\n\t$(CC) $^ -o $@\n' >Makefile
-    make -s CC='dino cc -target arm' >out 2>&1 || { cat out; return 1; }
-    file app | grep -q 'ARM, EABI5' || { file app; return 1; }
+    local target=arm format='ARM, EABI5'
+    [[ $(uname -s) == Darwin ]] && target=$other format=Mach-O
+    make -s CC="dino cc -target $target" >out 2>&1 || { cat out; return 1; }
+    file app | grep -q "$format" || { file app; return 1; }
     if [[ $(uname -s) == Linux ]]; then
         local qemu
         qemu=$(command -v qemu-arm || command -v qemu-arm-static) || { echo "no qemu-arm"; return 1; }
         [[ $("$qemu" ./app) == 5 ]] || return 1
     fi
     local again
-    again=$(make CC='dino cc -target arm' 2>&1)
+    again=$(make CC="dino cc -target $target" 2>&1)
     [[ $again == *'up to date'* ]] || { echo "$again"; return 1; }
 }
 
@@ -2183,9 +2198,9 @@ case_color() {
     sum_program good.c
     printf 'int main(void) { return y; }\n' >bad.c
     local esc=$'\e['
-    dino build x86_64 i386 good.c >out 2>&1 || { cat out; return 1; }
+    dino build "$host" "$other" good.c >out 2>&1 || { cat out; return 1; }
     ! grep -qF "$esc" out || { echo "colors in a pipe"; cat -v out; return 1; }
-    CLICOLOR_FORCE=1 dino build x86_64 i386 good.c >out 2>&1 || { cat -v out; return 1; }
+    CLICOLOR_FORCE=1 dino build "$host" "$other" good.c >out 2>&1 || { cat -v out; return 1; }
     grep -qF "${esc}1;34m==>" out || { cat -v out; return 1; }
     grep -qF "    ${esc}32mok${esc}0m " out || { cat -v out; return 1; }
     CLICOLOR_FORCE=1 dino build bad.c >out 2>&1 && { echo "bad.c built"; return 1; }
@@ -2198,7 +2213,7 @@ case_color() {
     CLICOLOR_FORCE=1 dino build nosuch >out 2>&1
     grep -qF "${esc}1;31merror:${esc}0m unknown target" out || { cat -v out; return 1; }
     # NO_COLOR wins, for dino, the compiler and dino cc alike.
-    NO_COLOR=1 CLICOLOR_FORCE=1 dino build x86_64 bad.c good.c >out 2>&1 && return 1
+    NO_COLOR=1 CLICOLOR_FORCE=1 dino build "$host" bad.c good.c >out 2>&1 && return 1
     NO_COLOR=1 CLICOLOR_FORCE=1 dino cc -c bad.c -o bad.o >>out 2>&1 && return 1
     grep -q "use of undeclared identifier 'y'" out || { cat -v out; return 1; }
     ! grep -qF "$esc" out || { echo "colors with NO_COLOR"; cat -v out; return 1; }
