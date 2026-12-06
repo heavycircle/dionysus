@@ -423,22 +423,9 @@ jobs:
       - name: Documentation
         if: matrix.all
         run: tests/docs.sh ${{ matrix.target }}
-      - name: DEBUG zig cache before cli.sh
-        if: matrix.all && matrix.target == 'macos-arm64'
-        run: |
-          zig env
-          du -sh "$ZIG_GLOBAL_CACHE_DIR"; ls "$ZIG_GLOBAL_CACHE_DIR/o" | wc -l
-          cd "$(mktemp -d)" && dino init t >/dev/null && cd t
-          for i in 1 2; do rm -rf build; time dino build -v x86_64 2>&1 | grep -E 'Configuring done|Linking'; done
-          du -sh "$ZIG_GLOBAL_CACHE_DIR"; ls "$ZIG_GLOBAL_CACHE_DIR/o" | wc -l
       - name: dino itself
         if: matrix.all && matrix.target == 'macos-arm64'
         run: tests/cli.sh
-      - name: DEBUG zig cache after cli.sh
-        if: always() && matrix.all && matrix.target == 'macos-arm64'
-        run: |
-          du -sh "$ZIG_GLOBAL_CACHE_DIR" ~/.cache/zig ~/Library/Caches/zig "$TMPDIR" 2>&1 || true
-          ls "$ZIG_GLOBAL_CACHE_DIR/o" | wc -l
 
       - if: ${{ !cancelled() && (github.event_name == 'push' || steps.zig-cache.outputs.cache-matched-key == '') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
