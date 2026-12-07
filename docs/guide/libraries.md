@@ -247,7 +247,7 @@ or build a derived image that has them baked in, so CI and developers share exac
 libraries:
 
 ```dockerfile
-FROM ghcr.io/heavycircle/dionysus:1.4
+FROM ghcr.io/heavycircle/dionysus:1.5
 COPY acme-dino /opt/acme
 ENV DINO_LIBRARY_PATH=/opt/acme/acme_log:/opt/acme/acme_proto
 ```
