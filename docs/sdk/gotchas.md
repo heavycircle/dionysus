@@ -88,6 +88,6 @@ Tests comparing a child's output should strip `\r` or compare line by line.
 
 ## Endianness
 
-The `ppc` target is big-endian; the others are little-endian. Code that writes integers to files or
-the network byte by byte must pick an order explicitly rather than copying memory. `ppc` is there to
+The `mips`, `mips64`, `ppc` and `ppc64` targets are big-endian; the others are little-endian. Code that writes integers to files or
+the network byte by byte must pick an order explicitly rather than copying memory. The big-endian targets are there to
 catch exactly this.

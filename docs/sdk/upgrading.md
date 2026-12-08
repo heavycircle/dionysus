@@ -177,7 +177,7 @@ pthreads behave the same on every target (winpthreads on Windows, linked statica
 | `dino_cond_timedwait(c, m, ms)`                  | `dino_cond_timedwait(&c, &m, ms)`, on a `pthread_cond_t` from `dino_cond_init` and a `pthread_mutex_t`                           |
 | `dino_once_t`, `DINO_ONCE_INIT`, `dino_once`     | `pthread_once_t`, `PTHREAD_ONCE_INIT`, `pthread_once`                                                                            |
 
-Threads from `pthread_create` get the platform's default stack, 128 KiB with musl and 1 MiB on Windows, where `dino_thread_create` gave 8 MB everywhere. Set it with `pthread_attr_setstacksize` if your threads recurse deeply.
+Threads from `pthread_create` get the platform's default stack, 128 KiB with musl and 16 MiB on Windows, where `dino_thread_create` gave 8 MB everywhere. Set it with `pthread_attr_setstacksize` if your threads recurse deeply.
 
 ### Windows: 64-bit file offsets and `gmtime_r`
 

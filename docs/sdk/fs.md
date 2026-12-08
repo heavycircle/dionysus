@@ -96,7 +96,7 @@ if (!f || flock(fileno(f), LOCK_EX | LOCK_NB) != 0)
 - **Operations:** `LOCK_SH` (shared: any number of holders), `LOCK_EX` (exclusive), `LOCK_UN` (release), with `LOCK_NB` to fail with `EWOULDBLOCK` instead of waiting.
 - **Advisory on both:** a lock only stops other `flock` calls. Reading and writing the file still work for everyone. Windows' own file locks would block them, so the SDK locks a byte far past the end of the file instead. Programs that lock the file with `LockFileEx` themselves don't see it.
 - **Per open file:** a lock belongs to the `fopen` or `open` that took it, not to the process, so a second `fopen` of the same file in the same program conflicts with it. Closing the file releases it, and so does the program ending.
-- **Changing** a shared lock to an exclusive one releases it first, on both platforms, so another process can get in between.
+- **Changing** a shared lock to an exclusive one releases it first, on both platforms, so another process can get in between. On Windows, asking again for the lock already held does the same: it is released and taken again.
 - **Opting out:** `DINO_NO_LIBC_SHIMS` before `project()` leaves the SDK's `flock` out.
 
 ## Memory-mapped files
@@ -120,7 +120,7 @@ if (data == MAP_FAILED)
 munmap((void *)data, (size_t)st.st_size);
 ```
 
-- **What works everywhere:** `MAP_SHARED` (changes reach the file) and `MAP_PRIVATE` (changes stay in the process) on files, `MAP_ANONYMOUS` for zeroed memory, `PROT_READ`, `PROT_WRITE`, `PROT_EXEC` and `PROT_NONE`. The offset is a multiple of the page size, `sysconf(_SC_PAGESIZE)`, on both. Windows' own views start at multiples of 64 KiB, and the SDK hides that.
+- **What works everywhere:** `MAP_SHARED` (changes reach the file) and `MAP_PRIVATE` (changes stay in the process) on files, `MAP_ANONYMOUS` for zeroed memory, `PROT_READ`, `PROT_WRITE` and `PROT_NONE`. `PROT_EXEC` works on Windows for `MAP_ANONYMOUS` only: Windows maps a file executable only through a handle opened for execution, which `open` and `fopen` don't ask for. The offset is a multiple of the page size, `sysconf(_SC_PAGESIZE)`, on both. Windows' own views start at multiples of 64 KiB, and the SDK hides that.
 - **Within the file:** on Windows a mapping can't reach past the end of the file, and fails with `ENXIO`. Linux and macOS map it and fault on access there. Map at most the file's size, and grow the file first (`ftruncate`, or writing to it) to map more.
 - **`munmap`** takes the address `mmap` returned. On Windows it releases the whole mapping whatever the length; Linux and macOS can release part of one. `MAP_FIXED` fails with `EINVAL` on Windows.
 - **`msync(addr, len, MS_SYNC)`** writes the changed pages to the file. For them to reach the disk on Windows as well, also call `fsync` on the file.

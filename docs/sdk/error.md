@@ -78,7 +78,7 @@ int main(void)
 | `DINO_EINPROGRESS`  | A non-blocking connect has started.                                     | `dino_socket_connect`                                                   |
 | `DINO_EINVAL`       | An argument is invalid: a null pointer, an invalid handle, a bad value. | every module                                                            |
 | `DINO_ENOMEM`       | Out of memory.                                                          | anything that creates a handle                                          |
-| `DINO_ENOENT`       | No such file, directory, program or variable; not added to this loop.   | `dino_process_spawn`, `dino_file_size`, `dino_event_mod_*` and `_del_*` |
+| `DINO_ENOENT`       | No such file, directory or program; not added to this loop.             | `dino_process_spawn`, `dino_file_size`, `dino_event_mod_*` and `_del_*` |
 | `DINO_EACCES`       | Permission denied.                                                      | `dino_process_spawn`, `dino_socket_last_error`                          |
 | `DINO_EEXIST`       | It already exists: already in this loop.                                | `dino_event_add_*`                                                      |
 | `DINO_EMFILE`       | Too many open files, sockets or handles.                                | `dino_socket_create`, `dino_socket_accept`, `dino_pipe_create`          |

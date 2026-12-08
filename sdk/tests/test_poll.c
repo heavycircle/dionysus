@@ -1,11 +1,8 @@
 #include <poll.h>
 #include <utest.h>
 
-#ifdef _WIN32
-#include <winsock2.h>
-#else
+// On every target, as io.md says (the SDK provides it on Windows).
 #include <sys/select.h>
-#endif
 
 #include <dino/core/error.h>
 #include <dino/core/network.h>

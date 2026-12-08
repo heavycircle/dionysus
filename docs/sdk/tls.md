@@ -60,10 +60,26 @@ static int https_get(const char *host, mbedtls_x509_crt *ca)
     {
         char request[256];
         int  n = snprintf(request, sizeof(request), "HEAD / HTTP/1.0\r\nHost: %s\r\n\r\n", host);
-        mbedtls_ssl_write(&ssl, (const unsigned char *)request, (size_t)n);
+        // A write may send only part of the buffer: loop until all of it is sent.
+        const unsigned char *p = (const unsigned char *)request;
+        while (ok && n > 0)
+        {
+            int w = mbedtls_ssl_write(&ssl, p, (size_t)n);
+            if (w < 0)
+            {
+                fprintf(stderr, "write failed: -0x%04x\n", (unsigned)-w);
+                ok = 0;
+            }
+            else
+            {
+                p += w;
+                n -= w;
+            }
+        }
         unsigned char reply[512];
-        while ((n = mbedtls_ssl_read(&ssl, reply, sizeof(reply))) > 0
-            || n == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET)
+        while (ok
+            && ((n = mbedtls_ssl_read(&ssl, reply, sizeof(reply))) > 0
+                || n == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET))
             if (n > 0)
                 fwrite(reply, 1, (size_t)n, stdout);
         mbedtls_ssl_close_notify(&ssl);
