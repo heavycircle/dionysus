@@ -219,6 +219,20 @@ UTEST_F(event, hangup_reports_only_the_interest)
     EXPECT_TRUE(hangup);
 }
 
+// A wait that returns one item with all of want, or the last wait after 5 s.
+// A socket watched for WRITE is ready at once, before what the peer did has
+// arrived, so a count of waits can run out first.
+static int wait_until(dino_event_loop_t loop, dino_event_t *out, uint32_t want)
+{
+    uint64_t start = dino_time_monotonic_ns();
+    int      n;
+    do
+        n = dino_event_wait(loop, out, 8, 1000);
+    while (!(n == 1 && (out[0].events & want) == want)
+        && dino_time_monotonic_ns() - start < 5000000000u);
+    return n;
+}
+
 // The peer only closes; the socket's own side stays open (#344).
 UTEST_F(event, write_only_hangup_when_the_peer_closes)
 {
@@ -228,13 +242,8 @@ UTEST_F(event, write_only_hangup_when_the_peer_closes)
     dino_socket_close(utest_fixture->p.client);
     utest_fixture->p.client = DINO_INVALID_SOCKET;
 
-    int hangup = 0;
-    for (int i = 0; i < 10 && !hangup; i++)
-    {
-        ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
-        hangup = (out[0].events & DINO_EVENT_HANGUP) != 0;
-    }
-    ASSERT_TRUE(hangup);
+    ASSERT_EQ(1, wait_until(utest_fixture->loop, out, DINO_EVENT_HANGUP));
+    ASSERT_TRUE(out[0].events & DINO_EVENT_HANGUP);
     // And again, as HANGUP is level-triggered.
     ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
     EXPECT_TRUE(out[0].events & DINO_EVENT_HANGUP);
@@ -251,15 +260,7 @@ UTEST_F(event, one_item_per_socket_in_a_wait)
         dino_event_add_socket(utest_fixture->loop, utest_fixture->p.peer,
             DINO_EVENT_READ | DINO_EVENT_WRITE, &utest_fixture->p));
     ASSERT_EQ(1, dino_socket_send(utest_fixture->p.client, "x", 1, 0));
-    // Until the data is in: WRITE alone may come first.
-    int n = 0;
-    for (int i = 0; i < 10; i++)
-    {
-        n = dino_event_wait(utest_fixture->loop, out, 8, 1000);
-        if (n != 1 || (out[0].events & DINO_EVENT_READ))
-            break;
-    }
-    ASSERT_EQ(1, n);
+    ASSERT_EQ(1, wait_until(utest_fixture->loop, out, DINO_EVENT_READ));
     EXPECT_EQ((uint32_t)(DINO_EVENT_READ | DINO_EVENT_WRITE), out[0].events);
     EXPECT_EQ((void *)&utest_fixture->p, out[0].userdata);
 }
