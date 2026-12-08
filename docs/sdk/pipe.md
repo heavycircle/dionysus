@@ -7,7 +7,7 @@ threads, or a parent and a child [process](process.md) (its stdin, stdout and st
 you ask for them).
 
 Windows' anonymous pipes can't be waited on or used with an event loop, so the SDK builds its pipes
-from named pipes there. Both platforms then behave the same: normally 64 KB of buffer, waits with a timeout,
+from named pipes there. Every platform then behaves the same: normally 64 KB of buffer, waits with a timeout,
 and support in the [event loop](event.md).
 
 ## Example: a worker thread writes, the main thread reads

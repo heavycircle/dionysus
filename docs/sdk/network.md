@@ -7,7 +7,7 @@ Sockets are the **POSIX calls on every target**. `<sys/socket.h>`, `<netinet/in.
 The SDK adds `dino_*` calls only where the platforms differ in a way the standard name can't hide:
 
 - **A Windows socket is a `SOCKET`, not a file descriptor.** `close()` can't close one, so sockets are created and closed with `dino_socket_create` and `dino_socket_close`, and held in a `dino_socket_t`: an `int` on Linux and macOS, a `SOCKET` on Windows, so it goes to the POSIX calls without a cast.
-- **`send()` raises `SIGPIPE` on Linux and macOS** when the peer has gone, which kills the process by default. `dino_socket_send` fails with `DINO_EPIPE` instead, on every platform.
+- **`send()` raises `SIGPIPE` on Linux and macOS** when the peer has gone, which kills the process by default. `dino_socket_send` fails with `DINO_EPIPE` instead (or `DINO_ECONNRESET`, which Windows reports for a closed peer), on every platform.
 - **Inheritance, would-block errors and datagrams differ.** `dino_socket_accept` makes sockets no child process inherits and keeps them blocking, `dino_socket_connect` reports a connect in progress as `DINO_EINPROGRESS` everywhere, and `dino_socket_recvfrom` cuts an oversized datagram to fit, as Linux does, where Windows fails the call.
 
 Winsock needs `WSAStartup()` first. The SDK starts it before `main()` in any program that includes a socket header, so `getaddrinfo` works before the first socket.

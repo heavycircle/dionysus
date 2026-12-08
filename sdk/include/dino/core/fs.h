@@ -40,7 +40,8 @@ int dino_path_temp(char *buf, size_t size);
 /**
  * The full path of the running program's executable: /proc/self/exe on Linux
  * (under qemu-user too, which reports the program, not itself),
- * GetModuleFileNameW on Windows. UTF-8. Since 1.0.
+ * _NSGetExecutablePath on macOS, GetModuleFileNameW on Windows. UTF-8. Since
+ * 1.0.
  *
  * Returns as dino_path_temp does.
  *
