@@ -205,7 +205,7 @@ Calls with a `dino_*` replacement that weren't flagged now are: `kill`, `getpid`
 
 - **`find_package`, `find_library`, `find_path` and pkg-config no longer search the host's system directories**, whose libraries and headers are for another C library. A project that found a host package by accident now gets "not found" at configure time instead of errors at build time. Point `CMAKE_PREFIX_PATH` at libraries built for the target.
 - **The SDK's sources are always C11**, so a project can choose C89.
-- **LTO** works with static libraries, and **`.rc` files** build for Windows targets, both with zig's own tools.
+- **LTO** works with static libraries (on the Linux targets but `mips` and `mipsel`), and **`.rc` files** build for Windows targets, both with zig's own tools.
 - **SDK options set after `project()`** now get a warning; they never had an effect.
 
 ### `dino` keeps `--` settings

@@ -6,6 +6,23 @@ if(NOT DINO_SDK_PATH)
     get_filename_component(DINO_SDK_PATH "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 endif()
 
+# LTO can't link here, for reasons in zig that no flag reaches: its Mach-O
+# linker has none, its Windows libc misses math symbols at LTO, and its MIPS
+# LTO code is hard-float on a soft-float target. Turning it on changes nothing
+# instead of failing the link, and the configure says so at the end.
+if(CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin)$" OR CMAKE_SYSTEM_PROCESSOR STREQUAL "mips")
+    foreach(_dino_lang C CXX)
+        set(CMAKE_${_dino_lang}_COMPILE_OPTIONS_IPO "")
+        set(CMAKE_${_dino_lang}_LINK_OPTIONS_IPO "")
+    endforeach()
+    function(_dino_warn_no_lto)
+        if(CMAKE_INTERPROCEDURAL_OPTIMIZATION OR CMAKE_INTERPROCEDURAL_OPTIMIZATION_${CMAKE_BUILD_TYPE})
+            message(WARNING "LTO can't link for ${ZIG_TARGET} (a limit of zig); building without it.")
+        endif()
+    endfunction()
+    cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _dino_warn_no_lto)
+endif()
+
 set(DINO__PREBUILT_USED OFF)
 if(NOT TARGET dino_core AND DINO_SDK_PREBUILT_DIR)
     include("${CMAKE_CURRENT_LIST_DIR}/prebuilt.cmake")
