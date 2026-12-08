@@ -211,6 +211,17 @@ case_clean_paths() {
     [[ ! -e build ]]
 }
 
+# A build/<target>/ that holds files of someone else's is refused, not taken
+# over, so `dino clean` never deletes it (#349).
+case_clean_leaves_a_foreign_target_dir() {
+    project clean_foreign
+    mkdir -p "build/$host" && echo mine >"build/$host/mine.txt"
+    dino build >out 2>&1 && { cat out; return 1; }
+    grep -q "has files dino didn't put there" out || { cat out; return 1; }
+    dino clean >/dev/null 2>&1 || return 1
+    [[ -f build/$host/mine.txt ]]
+}
+
 # `-v` prints commands that can be pasted, quoting a path with a space.
 case_verbose_quotes() {
     mkdir -p "$work/my dir" && rm -rf "$work/my dir/quoted"
@@ -553,6 +564,17 @@ case_system_processor() {
         dino build -v "$t" >out 2>&1 || { cat out; return 1; }
         grep -qx -- "-- processor: $want" out || { echo "$t: $(grep 'processor:' out)"; return 1; }
     done
+}
+
+# The compile database probe writes nothing where dino runs: for the macOS
+# targets zig creates its output even with -### (#349).
+case_compdb_probe_writes_nothing() {
+    project probe_nothing
+    local target=macos-arm64
+    [[ $host == macos-arm64 ]] && target=macos-x86_64
+    mkdir -p "$work/probe_elsewhere" && cd "$work/probe_elsewhere" || return 1
+    dino build -C "$work/probe_nothing" "$target" >out 2>&1 || { cat out; return 1; }
+    [[ ! -e probe.o && ! -e $work/probe_nothing/probe.o ]] || { ls; return 1; }
 }
 
 # The compile database comes from one target only (the host's, when it's
@@ -2055,7 +2077,10 @@ case_cache() {
     mkdir -p "$work/cache_gone" && (cd "$work/cache_gone" && sum_program main.c && dino build >/dev/null 2>&1) || return 1
     rm -rf "$work/cache_gone"
     mkdir -p "$DINO_HOME/sdk/0.1.0-0123456789abcdef/cmake"
-    echo old >"$DINO_HOME/sdk/0.1.0-0123456789abcdef/cmake/flags.cmake"
+    echo old >"$DINO_HOME/sdk/0.1.0-0123456789abcdef/cmake/toolchain.cmake"
+    # What dino didn't make stays, with clean and with --all (#349).
+    mkdir -p "$DINO_HOME/sdk/android-ndk" "$DINO_HOME/files/taxes" "$DINO_HOME/cc/mycompiler"
+    echo mine >"$DINO_HOME/files/taxes/2026.txt"
     dino cache >out 2>&1 || { cat out; return 1; }
     grep -q 'sdk  *0.1.0-0123456789abcdef .* unused' out || { cat out; return 1; }
     grep -q '1 single-file folder .* in use' out || { cat out; return 1; }
@@ -2069,7 +2094,8 @@ case_cache() {
     ! grep -q 'configuring' out || { echo "clean made the folder reconfigure"; return 1; }
     echo mine >"$DINO_HOME/notes"
     dino cache clean --all >/dev/null 2>&1 || return 1
-    [[ -f $DINO_HOME/notes && ! -e $DINO_HOME/sdk && ! -e $DINO_HOME/files ]] || { ls -A "$DINO_HOME"; return 1; }
+    [[ -f $DINO_HOME/notes && -d $DINO_HOME/sdk/android-ndk && -f $DINO_HOME/files/taxes/2026.txt && -d $DINO_HOME/cc/mycompiler ]] || { ls -AR "$DINO_HOME"; return 1; }
+    [[ $(ls "$DINO_HOME/sdk") == android-ndk && $(ls "$DINO_HOME/files") == taxes ]] || { ls -AR "$DINO_HOME"; return 1; }
     dino run main.c </dev/null >/dev/null 2>&1 || { echo "no build after clean --all"; return 1; }
     dino cache bogus >/dev/null 2>&1
     [[ $? == 2 ]]
