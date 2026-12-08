@@ -124,7 +124,7 @@ It counts every `malloc`, `calloc`, `realloc`, `reallocarray`, `aligned_alloc`, 
 - **A count below zero** (`... more frees than allocations`) also fails the test. It means memory was freed that the check never counted, so a leak of the same size would go unnoticed: a bug in the check, worth reporting, with `DINO_LEAK_CHECK=0` as the way around it.
 - **C++:** C++ tests get the same check, including in a project that enables only `CXX`. `new` and
   `delete` go through `malloc` and `free`, so they're counted too.
-- **Windows targets** have no leak check: the C runtime allocates inside a DLL there. The same goes for a Linux build against a dynamic C library (`DINO_DYNAMIC`). **mips64 and mips64el** have none either: the linker can't wrap their C library's calls.
+- **Windows and macOS targets** have no leak check: the C library allocates inside a DLL or libSystem there. The same goes for a Linux build against a dynamic C library (`DINO_DYNAMIC`). **mips64 and mips64el** have none either: the linker can't wrap their C library's calls.
 - **Turning it off:** `DINO_LEAK_CHECK=0` in the environment disables it for one run.
   `DINO_NO_LEAK_CHECK` (set before `project()`) leaves it out of the build.
 

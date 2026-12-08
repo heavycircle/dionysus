@@ -21,7 +21,7 @@ versions, as does `uv tool install cmake`.
 
 **`cannot locate a cache directory; set DINO_HOME`**
 
-Neither `XDG_CACHE_HOME` nor `HOME` is set (common in minimal containers). Set `DINO_HOME` to any
+Neither `XDG_CACHE_HOME` nor `HOME` is set (common in minimal containers; only `HOME` counts on macOS, and only `LOCALAPPDATA` on Windows). Set `DINO_HOME` to any
 writable directory.
 
 **`DINO_SDK_PATH '...' is not a dino SDK (missing cmake/toolchain.cmake)`**
@@ -45,7 +45,7 @@ A project's folders are part of it, even those without a `CMakeLists.txt`, so a 
 
 **``unknown target 'x' (see `dino targets`)``**
 
-Use a name from `dino targets` (`arm`, `arm64`, `i386`, `ppc`, `win32`, `win64`, `x86_64`, in any case, or `aarch64`, `amd64`, `i686`) or a
+Use a name from `dino targets` (`x86_64`, `arm64`, `win64`, `macos-arm64` and the others it lists, in any case, or `aarch64`, `amd64`, `i686`) or a
 full Zig target triple.
 
 **A Windows build fails with `undefined reference to ...`**

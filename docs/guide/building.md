@@ -121,7 +121,7 @@ dino run -- --verbose input.txt   # arguments for the program go after --
   host runs i386 binaries directly; an aarch64 host runs arm binaries directly only if its CPU can
   run 32-bit ARM code (many newer ones, and Apple silicon, can't), and uses `qemu-arm` otherwise. wine runs only Windows binaries for the host's own architecture (x86 and x86_64 on an x86_64 host), and x32 binaries (`*-linux-gnux32`, `*-linux-muslx32`) can't be run at all. A target that can't be run, or whose runner isn't installed, fails before anything is built.
 - **Exit code:** `dino run` exits with the program's exit code. On Windows that is the full 32-bit code, so a crash (`0xC0000005`) is passed on as it is.
-- **Signals:** dino waits for the program to exit. Ctrl-C and Ctrl-\\ at the terminal, and the hangup of a closed terminal, reach the program directly, once. A signal sent to dino alone (`kill`, a supervisor's `SIGTERM`) is passed on to the program, and once the program has exited, to anything it left running, so an interrupted `dino build` doesn't leave make and the compilers working in the background. dino doesn't wait for those to finish. A signal that was ignored when dino started (`nohup dino build`, a background job in a script) stays ignored, by dino and by what it runs. On Windows, Ctrl-C and Ctrl-Break reach the program and dino ignores them. The same holds while `dino build` and `dino test` run CMake and CTest, and once interrupted they stop instead of going on to the next target.
+- **Signals:** dino waits for the program to exit. Ctrl-C and Ctrl-\\ at the terminal, and the hangup of a closed terminal, reach the program directly, once. A signal sent to dino alone (`kill`, a supervisor's `SIGTERM`) is passed on to the program, and on Linux, once the program has exited, to anything it left running, so an interrupted `dino build` doesn't leave make and the compilers working in the background. dino doesn't wait for those to finish. A signal that was ignored when dino started (`nohup dino build`, a background job in a script) stays ignored, by dino and by what it runs. On Windows, Ctrl-C and Ctrl-Break reach the program and dino ignores them. The same holds while `dino build` and `dino test` run CMake and CTest, and once interrupted they stop instead of going on to the next target.
 - **wine output:** wine's own `fixme:` chatter is silenced unless you set `WINEDEBUG` yourself.
 - **Several executables:** pick one with `--exe <name>`. Test executables (from `dino_test()`) are
   never picked automatically, only by name, and `dino run --exe` builds the tests too. Executables the build leaves out (`EXCLUDE_FROM_ALL`, as vendored dependencies often add them) are neither listed nor picked.
@@ -176,7 +176,7 @@ dino clean arm win32  # just these
 
 ## The first build
 
-The first build of each target, in each build mode, takes noticeably longer than later ones: zig builds the C library (musl or MinGW) and its runtime for that target and caches them in its own cache directory (`~/.cache/zig`), which every later project reuses. On a typical machine that is several seconds for a Linux target and longer for Windows; `dino` says so when it starts configuring a target for the first time.
+The first build of each target, in each build mode, takes noticeably longer than later ones: zig builds the C library (musl or MinGW) and its runtime for that target and caches them in its own cache directory (`~/.cache/zig`, `~/Library/Caches/zig` on macOS), which every later project reuses. On a typical machine that is several seconds for a Linux target and longer for Windows; `dino` says so when it starts configuring a target for the first time.
 
 The C library is built again for each new combination of flags that reach the link, since zig caches it per set of flags: switching to `--debug` once, or adding a flag such as `-flto` or `-mcpu=...`, each costs one more of these builds. In Docker, the published images come with Release builds' libraries already in their cache, and a mounted cache keeps the rest between containers (see [Docker](docker.md#the-zig-cache)).
 
@@ -199,7 +199,7 @@ dino build --all
 
 ## The cache
 
-`dino` keeps its state in one folder: `$DINO_HOME`, or by default `~/.cache/dino` (`%LOCALAPPDATA%\dino` on Windows). It holds the SDK, unpacked once per dino version; the shared SDK copies above, per zig version, target and build mode, with the flags [`dino cc`](single-files.md#with-another-build-system) uses next to them; and the generated projects of [single-file](single-files.md) folders. Your builds are not in it: they stay in each project's `build/`, which `dino clean` removes.
+`dino` keeps its state in one folder: `$DINO_HOME`, or by default `~/.cache/dino` (`~/Library/Caches/dino` on macOS, `%LOCALAPPDATA%\dino` on Windows). It holds the SDK, unpacked once per dino version; the shared SDK copies above, per zig version, target and build mode, with the flags [`dino cc`](single-files.md#with-another-build-system) uses next to them; and the generated projects of [single-file](single-files.md) folders. Your builds are not in it: they stay in each project's `build/`, which `dino clean` removes.
 
 ```sh
 dino cache              # where it is, and the size of each part

@@ -8,8 +8,9 @@
 # version in the names (nightly builds use "nightly": stable download URLs, and
 # no "+" in file names, which GitHub renames).
 #
-# Archives are reproducible: the same commit, Zig version and SOURCE_DATE_EPOCH
-# (default: the commit time) give byte-identical files, so anyone can rebuild a
+# Archives are reproducible: the same commit, Zig version, tar, xz and zip
+# versions and SOURCE_DATE_EPOCH (default: the commit time) give byte-identical
+# files, so anyone can rebuild a
 # release and compare it against SHA256SUMS.
 set -euo pipefail
 

@@ -1,7 +1,8 @@
 # Contributing to Dionysus
 
-Dionysus lets you write C once and get tiny, fully static binaries for Linux (musl) and Windows
-(MinGW) on arm, arm64, i386, mips, mips64, mips64el, mipsel, ppc, ppc64, ppc64le and x86_64. It has two parts:
+Dionysus lets you write C once and get tiny binaries for Linux (musl, static) on arm, arm64, i386,
+mips, mips64, mips64el, mipsel, ppc, ppc64, ppc64le and x86_64, for Windows (MinGW, static) on
+x86 and x86_64, and for macOS (libSystem) on arm64 and x86_64. It has two parts:
 
 - **The SDK** (`sdk/`): the `dino_*` portability layer (sockets, pipes, processes, I/O
   multiplexing, and Windows fixes for C library calls) and the CMake toolchain that turns `zig cc` into a cross compiler.
@@ -120,7 +121,8 @@ sdk/
                            time
   include/dino/util/       extras built on core: logging, fs, tls, ascon
   src/core/                implementations: <module>.c (shared, if any), <module>_posix.c and
-                           <module>_win32.c (one is built per platform)
+                           <module>_win32.c (one is built per platform); the event loop
+                           has event_epoll.c (Linux) and event_kqueue.c (macOS) for _posix.c
   src/util/                implementations of the util headers
   src/crypto/              dino_crypto's helpers (tls, ascon) and its mbedTLS configuration
                            (config/)
@@ -156,7 +158,7 @@ tests/image.sh             smoke test of a built image, run before a release pus
 scripts/release.sh         cuts a release (see Releases)
 scripts/dist.sh            builds the release archives
 scripts/lintcommit.sh      checks commit messages
-scripts/tidy.sh            clang-tidy on the SDK for x86_64 and win64
+scripts/tidy.sh            clang-tidy on the SDK for x86_64, win64 and macOS
 scripts/vendor-crypto.sh   refreshes sdk/vendor (see Vendored crypto)
 .clang-format, .clang-tidy C style and static-analysis rules (also written by dino init)
 .clang-format-ignore       files clang-format leaves alone (the vendored utest.h)
@@ -187,7 +189,7 @@ zig build run -- doctor        # build and run with arguments
 zig fmt build.zig cli          # format
 ```
 
-`dino` embeds `sdk/` when it is compiled and unpacks it to its cache (`~/.cache/dino`, or
+`dino` embeds `sdk/` when it is compiled and unpacks it to its cache (`~/.cache/dino`, `~/Library/Caches/dino` on macOS, or
 `$DINO_HOME`) the first time it runs. **After editing `sdk/`, either rebuild `dino` or point it at
 your working tree:**
 
@@ -256,7 +258,7 @@ tests/sdk.sh --all                                     # same, from a scratch co
   (`-Wl,--wrap=malloc,...`, `sdk/testing/leakcheck.c`); anything still allocated at exit fails the
   test. Release builds can optimize away an allocation that never escapes the test itself, so use
   `--debug` when testing the counter on test code; SDK allocations are always counted.
-- **`--memcheck`** builds a dynamically linked x86_64 glibc variant (valgrind can't see the allocator
+- **`--memcheck`** builds a dynamically linked glibc variant for the host (x86_64 or aarch64) (valgrind can't see the allocator
   in a static binary) and runs each test under valgrind: invalid reads and writes, uninitialized
   memory, use after free and lost memory.
 - Every `UTEST` needs at least one `ASSERT_*` or `EXPECT_*`; one without leaves utest's result
@@ -311,13 +313,16 @@ Jobs that run built programs are named `<check>-<target>-<runner>`, the runner b
 
 | Job                                            | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lint`                                         | `zig fmt --check`, `clang-format --dry-run --Werror`, `shellcheck`, the public headers (`tests/headers.sh`), clang-tidy on the SDK (x86_64 and win64 views), `dino init`'s `.clang-format` with clang-format 14, the version pins (`tests/pins.sh`), the commit linter (`tests/lintcommit.sh`) and commit messages                                                                                                                                                                                                                                                              |
+| `lint`                                         | `zig fmt --check`, `clang-format --dry-run --Werror`, `shellcheck`, the public headers (`tests/headers.sh`), clang-tidy on the SDK (x86_64, win64 and macOS views), `dino init`'s `.clang-format` with clang-format 14, the version pins (`tests/pins.sh`), the commit linter (`tests/lintcommit.sh`) and commit messages                                                                                                                                                                                                                                                       |
 | `unit`                                         | `zig build test`, and `tests/cmake-minimum.sh`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `targets-<target>-<runner>`                    | for one target with `-Wall -Wextra -Werror`, in the Docker image built from the PR (so it tests the PR's `dino`): `tests/examples.sh`, the SDK tests with `tests/sdk.sh`, `tests/warnings.sh`, `tests/docs.sh` and `tests/configure.sh`. In the amd64 image: `x86_64` and `i386` native, `arm`, `arm64`, the four mips and the three ppc targets under qemu, `win32` and `win64` under wine. `targets-arm64-native` runs the arm64 image on GitHub's arm runner. The two native 64-bit jobs also run the SDK tests under valgrind and the warnings against glibc (`--memcheck`) |
 | `cli`                                          | `tests/cli.sh` in the amd64 image; a job of its own because it is the slowest check and doesn't depend on the target                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `docker-amd64`, `docker-arm64`                 | `tests/docker.sh` on each architecture's image: the entrypoint (file ownership, wine on amd64)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `windows-cross-build`                          | the SDK tests for `win32` and `win64`, cross-compiled on Linux with `-Wall -Wextra -Werror`, for the jobs below                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `windows-win32-native`, `windows-win64-native` | those tests, run on Windows itself by `tests/windows.sh`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `macos-cross-build`                            | the SDK tests, examples, docs and portability warnings for both macOS targets, cross-compiled on Linux                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `macos-arm64-native`, `macos-x86_64-rosetta`   | on a macOS 15 runner (the oldest macOS dino supports), with dino built there: `zig build test`, `tests/sdk.sh`, `tests/examples.sh`, `tests/warnings.sh`, `tests/configure.sh`, `tests/docs.sh`, and `tests/cli.sh` on arm64; x86_64 runs through Rosetta                                                                                                                                                                                                                                                                                                                       |
+| `macos-newest`                                 | the SDK tests on the newest macOS runner, to catch an OS change under binaries built for 15                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `pr-title`                                     | the PR's title, by the commit-subject rules (`pr-title.yml`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 The `release` and `nightly` workflows build the image on both architectures the same way, each on its own runner (`image-amd64`, `image-arm64`), and publish one multi-architecture tag.
@@ -643,7 +648,7 @@ passes its tests on every target, and the entrypoint checks in `tests/docker.sh`
 image is pushed, and last the GitHub Release is published:
 
 - `dino-X.Y.Z-x86_64-linux.tar.xz`, `dino-X.Y.Z-aarch64-linux.tar.xz`, `dino-X.Y.Z-aarch64-macos.tar.xz`, `dino-X.Y.Z-x86_64-macos.tar.xz` and
-  `dino-X.Y.Z-x86_64-windows.zip`, each holding `dino`, `LICENSE`, `THIRD-PARTY-LICENSES` and `README.md`, plus
+  `dino-X.Y.Z-x86_64-windows.zip`, each holding `dino`, `LICENSE`, `THIRD-PARTY-LICENSES`, `README.md` and `completions/` (bash, fish and zsh), plus
   `SHA256SUMS`. `scripts/dist.sh X.Y.Z dist` builds the same archives locally. They are
   [reproducible](https://www.gnu.org/software/tar/manual/html_section/Reproducibility.html):
   timestamps come from `SOURCE_DATE_EPOCH` (default: the commit time), and owners, permissions

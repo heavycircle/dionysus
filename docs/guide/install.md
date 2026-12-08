@@ -32,11 +32,12 @@ The archives are named `aarch64-macos` (Apple silicon) and `x86_64-macos` (Intel
 ```sh
 shasum -a 256 --check --ignore-missing SHA256SUMS
 tar -xJf dino-<version>-aarch64-macos.tar.xz
-xattr -d com.apple.quarantine dino-<version>-aarch64-macos/dino   # only after a browser download
+mkdir -p ~/.local/bin
 install -m755 dino-<version>-aarch64-macos/dino ~/.local/bin/
 ```
 
-- **Quarantine:** dino isn't notarized by Apple, so macOS refuses to start a copy downloaded with a browser ("cannot be verified") until `xattr` removes the mark. `curl` doesn't add one.
+- **`PATH`:** a stock Mac has no `~/.local/bin`, and it isn't on `PATH`: add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc`, or install to a directory that is.
+- **Quarantine:** dino isn't notarized by Apple. If macOS refuses to start it ("cannot be verified"), which can happen after a browser download, remove the mark with `xattr -d com.apple.quarantine ~/.local/bin/dino`. `curl` doesn't add one.
 - **Tools:** Zig 0.17.1 from [ziglang.org](https://ziglang.org/download/), and `brew install cmake ninja`.
 - **Running other targets:** `macos-x86_64` runs on Apple silicon through Rosetta (`softwareupdate --install-rosetta --agree-to-license`), and `win64` through Homebrew's wine (`brew install --cask wine-stable`). The Linux targets only build: qemu on macOS emulates whole machines, not single programs. Run them in [the Docker image](#the-docker-image).
 
@@ -115,7 +116,7 @@ Required:
   [ ok ] zig        0.17.1 (/opt/zig/zig)
   [ ok ] cmake      cmake version 3.31.6 (/usr/bin/cmake)
   [ ok ] generator  ninja (/usr/bin/ninja)
-  [ ok ] sdk        /home/you/.cache/dino/sdk/1.0.0-...
+  [ ok ] sdk        /home/you/.cache/dino/sdk/1.5.0-...
   [ ok ] prebuilt   off (DINO_SDK_PREBUILT=1 builds the SDK once per target, for every project)
   [ ok ] cache      /home/you/.cache/dino (31.2 MiB; `dino cache` shows what's in it)
 
@@ -126,6 +127,8 @@ Runners for `dino run` and `dino test` (optional):
   [ ok ] arm        /usr/bin/qemu-arm
   [ ok ] arm64      /usr/bin/qemu-aarch64
   [ ok ] i386       native
+  [ -- ] macos-arm64  build only (runs on a Mac)
+  [ -- ] macos-x86_64 build only (runs on a Mac)
   [ ok ] mips       /usr/bin/qemu-mips
   [ ok ] mips64     /usr/bin/qemu-mips64
   [ ok ] mips64el   /usr/bin/qemu-mips64el
@@ -150,25 +153,25 @@ All required tools found.
   neither `ninja` nor `make` is on `PATH`, and CMake older than 3.20 is reported as a problem.
   So is a Zig that isn't 0.17 (any 0.17.x passes; dino is tested with 0.17.1), and a `zig` or `cmake` that is on `PATH` but fails to run.
 - **sdk** is where `dino` unpacked its built-in SDK, once per SDK content (`sdk/<version>-<hash>`), under `$DINO_HOME` (by
-  default `~/.cache/dino`). Its files are read-only (except on Windows), and doctor checks that they still match the SDK inside `dino`. Set `DINO_SDK_PATH` to build against another SDK checkout instead. What `dino` keeps under `$DINO_HOME` and how it's laid out is internal and may change between versions; don't script against it.
+  default `~/.cache/dino`, `~/Library/Caches/dino` on macOS). Its files are read-only (except on Windows), and doctor checks that they still match the SDK inside `dino`. Set `DINO_SDK_PATH` to build against another SDK checkout instead. What `dino` keeps under `$DINO_HOME` and how it's laid out is internal and may change between versions; don't script against it.
 - **Libraries** lists your [organization libraries](libraries.md), and any broken entry counts as a
   problem.
 - **Runners** are optional. A `MISS` only means `dino run` and `dino test` can't run that target
   here; `dino build` still builds it. `native` means the host runs it directly: an x86_64 Linux
-  machine runs `i386` binaries without qemu. For `win32`, doctor only finds `wine`; whether that wine can run 32-bit programs (a `wine32` package, or a WoW64 build) is not something it can tell.
+  machine runs `i386` binaries without qemu, and a Mac runs both macOS targets (`macos-x86_64` through Rosetta on Apple silicon, which doctor reports as `MISS` until it's installed). `--` means the target can't run on this kind of host at all, which isn't a fault of its setup: the macOS targets on Linux, and the Linux targets on a Mac, which has no qemu-user. For `win32`, doctor only finds `wine`; whether that wine can run 32-bit programs (a `wine32` package, or a WoW64 build) is not something it can tell.
 - **valgrind** is only needed for `dino test --memcheck`, which runs on x86_64 and aarch64 Linux hosts.
 - **completions** are optional: doctor says whether [shell completions](#shell-completions) are installed for the shell in `$SHELL`, and whether they match this dino.
 
 ## Environment variables
 
-| Variable            | Effect                                                                                                                                        |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DINO_HOME`         | Where `dino` keeps its unpacked SDK. Default: `$XDG_CACHE_HOME/dino` or `~/.cache/dino` (`%LOCALAPPDATA%\dino` on Windows).                   |
-| `DINO_SDK_PATH`     | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                            |
-| `DINO_SDK_PREBUILT` | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)). |
-| `DINO_LIBRARY_PATH` | [Organization libraries](libraries.md) every project can link.                                                                                |
-| `NO_COLOR`          | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                  |
-| `CLICOLOR_FORCE`    | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.             |
-| `CFLAGS`            | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                       |
+| Variable            | Effect                                                                                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DINO_HOME`         | Where `dino` keeps its unpacked SDK. Default: `$XDG_CACHE_HOME/dino` or `~/.cache/dino` (`~/Library/Caches/dino` on macOS, `%LOCALAPPDATA%\dino` on Windows). |
+| `DINO_SDK_PATH`     | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                                            |
+| `DINO_SDK_PREBUILT` | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)).                 |
+| `DINO_LIBRARY_PATH` | [Organization libraries](libraries.md) every project can link.                                                                                                |
+| `NO_COLOR`          | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                                  |
+| `CLICOLOR_FORCE`    | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.                             |
+| `CFLAGS`            | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                                       |
 
 Next: [your first project](first-project.md).
