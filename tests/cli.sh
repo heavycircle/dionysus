@@ -2108,6 +2108,28 @@ C
     fi
 }
 
+# Several dino cc started at once on an empty cache, as `make -j` does: the
+# SDK unpack and the setup of the flags don't get in each other's way, and
+# the flags are set up once. Again with only the flags missing, where the
+# setups start closer together than after the SDK builds of a cold cache.
+case_cc_parallel_first_run() {
+    mkdir -p "$work/cc_parallel" && cd "$work/cc_parallel" || return 1
+    export DINO_SDK_PATH='' DINO_HOME=$work/cc_parallel_home
+    local i round
+    for i in 1 2 3 4 5 6; do echo "int f$i(void) { return $i; }" >"f$i.c"; done
+    for round in cold flags; do
+        local pids=() failed=0
+        [[ $round == flags ]] && rm -rf "$DINO_HOME"/sdk/*/lib/zig-*/*.c
+        for i in 1 2 3 4 5 6; do
+            dino cc -c "f$i.c" -o "f$i.o" >"log$i" 2>&1 &
+            pids+=($!)
+        done
+        for i in "${pids[@]}"; do wait "$i" || failed=1; done
+        ((failed == 0)) || { echo "$round:"; cat log*; return 1; }
+        [[ $(cat log* | grep -c 'setting up dino cc') == 1 ]] || { echo "$round:"; cat log*; return 1; }
+    done
+}
+
 # A Makefile drives dino cc for a foreign target; a second make is a no-op.
 case_cc_makefile() {
     single cc_make
