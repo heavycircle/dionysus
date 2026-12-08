@@ -21,6 +21,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/resource.h>
 #endif
 
 #include "../src/core/thread_internal.h"
@@ -216,6 +217,136 @@ UTEST_F(event, hangup_reports_only_the_interest)
         hangup = (out[0].events & DINO_EVENT_HANGUP) != 0;
     }
     EXPECT_TRUE(hangup);
+}
+
+// A wait that returns one item with all of want, or the last wait after 5 s.
+// A socket watched for WRITE is ready at once, before what the peer did has
+// arrived, so a count of waits can run out first.
+static int wait_until(dino_event_loop_t loop, dino_event_t *out, uint32_t want)
+{
+    uint64_t start = dino_time_monotonic_ns();
+    int      n;
+    do
+        n = dino_event_wait(loop, out, 8, 1000);
+    while (!(n == 1 && (out[0].events & want) == want)
+        && dino_time_monotonic_ns() - start < 5000000000u);
+    return n;
+}
+
+// The peer only closes; the socket's own side stays open (#344).
+UTEST_F(event, write_only_hangup_when_the_peer_closes)
+{
+    dino_event_t out[8];
+    ASSERT_EQ(0,
+        dino_event_add_socket(utest_fixture->loop, utest_fixture->p.peer, DINO_EVENT_WRITE, NULL));
+    dino_socket_close(utest_fixture->p.client);
+    utest_fixture->p.client = DINO_INVALID_SOCKET;
+
+    ASSERT_EQ(1, wait_until(utest_fixture->loop, out, DINO_EVENT_HANGUP));
+    ASSERT_TRUE(out[0].events & DINO_EVENT_HANGUP);
+    // And again, as HANGUP is level-triggered.
+    ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
+    EXPECT_TRUE(out[0].events & DINO_EVENT_HANGUP);
+    EXPECT_TRUE(out[0].events & DINO_EVENT_WRITE);
+    EXPECT_FALSE(out[0].events & DINO_EVENT_READ);
+}
+
+// A socket ready both ways is one item, as a handler that deletes and frees
+// on the first must not meet a second for the same socket (#344).
+UTEST_F(event, one_item_per_socket_in_a_wait)
+{
+    dino_event_t out[8];
+    ASSERT_EQ(0,
+        dino_event_add_socket(utest_fixture->loop, utest_fixture->p.peer,
+            DINO_EVENT_READ | DINO_EVENT_WRITE, &utest_fixture->p));
+    ASSERT_EQ(1, dino_socket_send(utest_fixture->p.client, "x", 1, 0));
+    ASSERT_EQ(1, wait_until(utest_fixture->loop, out, DINO_EVENT_READ));
+    EXPECT_EQ((uint32_t)(DINO_EVENT_READ | DINO_EVENT_WRITE), out[0].events);
+    EXPECT_EQ((void *)&utest_fixture->p, out[0].userdata);
+}
+
+#ifndef _WIN32
+static uint64_t cpu_us(void)
+{
+    struct rusage ru;
+    getrusage(RUSAGE_SELF, &ru);
+    return (uint64_t)(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) * 1000000
+        + (uint64_t)(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec);
+}
+
+// Paused with a mod to 0 and then hung up on, the socket reports nothing, and
+// the wait sleeps rather than spins (#344).
+UTEST_F(event, mod_to_no_interest_waits_without_spinning)
+{
+    dino_event_t out[8];
+    ASSERT_EQ(0,
+        dino_event_add_socket(utest_fixture->loop, utest_fixture->p.peer, DINO_EVENT_READ, NULL));
+    ASSERT_EQ(0, dino_event_mod_socket(utest_fixture->loop, utest_fixture->p.peer, 0, NULL));
+    ASSERT_EQ(0, shutdown(utest_fixture->p.client, SHUT_WR));
+    uint64_t before = cpu_us();
+    EXPECT_EQ(0, dino_event_wait(utest_fixture->loop, out, 8, 300));
+    EXPECT_LT(cpu_us() - before, (uint64_t)150000);
+}
+#endif
+
+// A mod from 0 to READ is level-triggered like an add (#344).
+UTEST_F(event, mod_from_no_interest_rereports)
+{
+    dino_event_t out[8];
+    ASSERT_EQ(0, dino_event_add_socket(utest_fixture->loop, utest_fixture->p.peer, 0, NULL));
+    ASSERT_EQ(0,
+        dino_event_mod_socket(utest_fixture->loop, utest_fixture->p.peer, DINO_EVENT_READ, NULL));
+    ASSERT_EQ(1, dino_socket_send(utest_fixture->p.client, "x", 1, 0));
+    for (int i = 0; i < 3; i++)
+    {
+        ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
+        EXPECT_TRUE(out[0].events & DINO_EVENT_READ);
+    }
+}
+
+// A mod that drops ONESHOT stops disarming, and one that adds it starts (#344).
+UTEST_F(event, mod_changes_oneshot_both_ways)
+{
+    dino_event_t out[8];
+    uint32_t     once = DINO_EVENT_READ | DINO_EVENT_ONESHOT;
+    ASSERT_EQ(0, dino_event_add_socket(utest_fixture->loop, utest_fixture->p.peer, once, NULL));
+    ASSERT_EQ(1, dino_socket_send(utest_fixture->p.client, "x", 1, 0));
+    ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
+
+    ASSERT_EQ(0,
+        dino_event_mod_socket(utest_fixture->loop, utest_fixture->p.peer, DINO_EVENT_READ, NULL));
+    for (int i = 0; i < 3; i++)
+        ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
+
+    ASSERT_EQ(0, dino_event_mod_socket(utest_fixture->loop, utest_fixture->p.peer, once, NULL));
+    ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
+    EXPECT_EQ(0, dino_event_wait(utest_fixture->loop, out, 8, 100));
+}
+
+// A failed add of a socket already in the loop changes nothing: not its
+// userdata, and not a ONESHOT that has fired (#344).
+UTEST_F(event, failed_add_keeps_the_registration)
+{
+    dino_event_t out[8];
+    int          a, b;
+    ASSERT_EQ(
+        0, dino_event_add_socket(utest_fixture->loop, utest_fixture->p.peer, DINO_EVENT_READ, &a));
+    EXPECT_EQ(-1,
+        dino_event_add_socket(
+            utest_fixture->loop, utest_fixture->p.peer, DINO_EVENT_READ | DINO_EVENT_ONESHOT, &b));
+    EXPECT_EQ(DINO_EEXIST, dino_error());
+    ASSERT_EQ(1, dino_socket_send(utest_fixture->p.client, "x", 1, 0));
+    for (int i = 0; i < 2; i++)
+    {
+        ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
+        EXPECT_EQ((void *)&a, out[0].userdata);
+    }
+
+    uint32_t once = DINO_EVENT_READ | DINO_EVENT_ONESHOT;
+    ASSERT_EQ(0, dino_event_mod_socket(utest_fixture->loop, utest_fixture->p.peer, once, &a));
+    ASSERT_EQ(1, dino_event_wait(utest_fixture->loop, out, 8, 1000));
+    EXPECT_EQ(-1, dino_event_add_socket(utest_fixture->loop, utest_fixture->p.peer, once, &b));
+    EXPECT_EQ(0, dino_event_wait(utest_fixture->loop, out, 8, 100));
 }
 
 UTEST_F(event, del_stops_events)
@@ -944,6 +1075,31 @@ UTEST(event, pipe_oneshot_rearm)
     dino_event_loop_destroy(loop);
 }
 
+// As for a socket: a mod adds and drops ONESHOT (#344).
+UTEST(event, pipe_mod_changes_oneshot_both_ways)
+{
+    dino_event_loop_t loop = dino_event_loop_create();
+    ASSERT_NE(DINO_INVALID_EVENT_LOOP, loop);
+    dino_pipe_t r, w;
+    ASSERT_EQ(0, dino_pipe_create(&r, &w));
+    uint32_t once = DINO_EVENT_READ | DINO_EVENT_ONESHOT;
+    ASSERT_EQ(0, dino_event_add_pipe(loop, r, DINO_EVENT_READ, NULL));
+    ASSERT_EQ(1, dino_pipe_write(w, "x", 1));
+
+    dino_event_t out[4];
+    ASSERT_EQ(0, dino_event_mod_pipe(loop, r, once, NULL));
+    ASSERT_EQ(1, dino_event_wait(loop, out, 4, 1000));
+    EXPECT_EQ(0, dino_event_wait(loop, out, 4, 100));
+    ASSERT_EQ(0, dino_event_mod_pipe(loop, r, DINO_EVENT_READ, NULL));
+    for (int i = 0; i < 3; i++)
+        ASSERT_EQ(1, dino_event_wait(loop, out, 4, 1000));
+
+    dino_event_del_pipe(loop, r);
+    dino_pipe_close(r);
+    dino_pipe_close(w);
+    dino_event_loop_destroy(loop);
+}
+
 UTEST(event, pipe_hangup_when_the_writer_closes)
 {
     dino_event_loop_t loop = dino_event_loop_create();
@@ -1386,6 +1542,27 @@ UTEST(event, listener_is_readable_with_a_connection_to_accept)
 
     dino_event_del_socket(loop, server);
     dino_socket_close(peer);
+    dino_socket_close(client);
+    dino_socket_close(server);
+    dino_event_loop_destroy(loop);
+}
+
+// Watched for neither READ nor WRITE, a listener's connections aren't
+// reported (#344).
+UTEST(event, listener_without_interest_is_quiet)
+{
+    dino_event_loop_t loop = dino_event_loop_create();
+    ASSERT_NE(DINO_INVALID_EVENT_LOOP, loop);
+    dino_socket_t server = bound_socket(AF_INET, SOCK_STREAM, "127.0.0.1", 4);
+    ASSERT_NE(DINO_INVALID_SOCKET, server);
+    ASSERT_EQ(0, dino_event_add_socket(loop, server, 0, NULL));
+    dino_socket_t client = dino_socket_create(AF_INET, SOCK_STREAM, 0);
+    ASSERT_EQ(0, connect_to(client, "127.0.0.1", local_port(server)));
+
+    dino_event_t out[4];
+    EXPECT_EQ(0, dino_event_wait(loop, out, 4, 200));
+
+    dino_event_del_socket(loop, server);
     dino_socket_close(client);
     dino_socket_close(server);
     dino_event_loop_destroy(loop);
