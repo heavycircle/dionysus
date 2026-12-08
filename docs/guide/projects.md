@@ -131,8 +131,7 @@ else()
 endif()
 ```
 
-In C, `_WIN32` is defined for both Windows targets and `__linux__` for the Linux ones. In CMake,
-`CMAKE_SYSTEM_NAME` is `Windows` or `Linux`, and `CMAKE_SYSTEM_PROCESSOR` is what CMake reports when it builds on that platform itself, so modules written for native builds match it: `uname -m` on Linux and macOS, `PROCESSOR_ARCHITECTURE` on Windows.
+In C, `_WIN32` is defined for both Windows targets, `__linux__` for the Linux ones and `__APPLE__` for the macOS ones. In CMake, `CMAKE_SYSTEM_NAME` is `Windows`, `Linux` or `Darwin` (`WIN32` and `APPLE` are set to match), and `CMAKE_SYSTEM_PROCESSOR` is what CMake reports when it builds on that platform itself, so modules written for native builds match it: `uname -m` on Linux and macOS, `PROCESSOR_ARCHITECTURE` on Windows.
 
 | Target         | `CMAKE_SYSTEM_PROCESSOR` |
 | -------------- | ------------------------ |
