@@ -824,7 +824,8 @@ UTEST(process, kill_tree_after_the_leader_exits)
     read_line(pipes.out, line, sizeof(line));
     EXPECT_STREQ("ready", line);
     siginfo_t info;
-    ASSERT_EQ(0, waitid(P_PID, (id_t)dino_process_id(p), &info, WEXITED | WNOWAIT));
+    ASSERT_EQ(
+        0, DINO_PLATFORM_CALL(waitid(P_PID, (id_t)dino_process_id(p), &info, WEXITED | WNOWAIT)));
 
     EXPECT_EQ(0, dino_process_kill_tree(p));
     // The sleep holds the stdout pipe: its end of file means it's gone.
