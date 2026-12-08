@@ -107,7 +107,10 @@ fn probeZig(ctx: *Ctx, target: []const u8, driver: Driver) RewriteError!Probe {
         .cc => "c",
         .@"c++" => "c++",
     };
-    const result = ctx.capture(&.{ "zig", @tagName(driver), "-target", target, "-###", "-x", language, "-c", "-", "-o", "probe.o" }) catch
+    // For the macOS targets zig creates the output even with -###, so it
+    // goes nowhere rather than into the working directory.
+    const null_device = if (builtin.os.tag == .windows) "NUL" else "/dev/null";
+    const result = ctx.capture(&.{ "zig", @tagName(driver), "-target", target, "-###", "-x", language, "-c", "-", "-o", null_device }) catch
         return error.ProbeFailed;
     if (result.code != 0) return error.ProbeFailed;
     return parseProbe(ctx.arena, result.stderr) catch error.ProbeFailed;
