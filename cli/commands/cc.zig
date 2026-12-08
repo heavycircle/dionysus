@@ -239,10 +239,16 @@ fn ensure(ctx: *Ctx, target: Target, mode: cmake.Mode, language: Language) Ctx.E
     const key = ctx.sprint("{s} {s} {s}", .{ cmake.stamp(ctx, cfg), cmake.sdkIdentity(ctx, cfg), zig });
 
     const cwd = Io.Dir.cwd();
-    const saved = cwd.readFileAlloc(ctx.io, ctx.join(&.{ dir, flags_file }), ctx.arena, .limited(1 << 20)) catch "";
-    if (std.json.parseFromSliceLeaky(Flags, ctx.arena, saved, .{ .ignore_unknown_fields = true })) |f| {
-        if (std.mem.eql(u8, f.key, key)) return f;
-    } else |_| {}
+    if (saved(ctx, dir, key)) |f| return f;
+    // `make -j` starts many at once: one sets up, the others wait and read
+    // its flags. Not a temporary directory renamed into place, as for the
+    // SDK, since the flags may name files in the build directory.
+    cwd.createDirPath(ctx.io, dir) catch |e| return ctx.fail("creating {s}: {t}", .{ dir, e });
+    const lock_path = ctx.join(&.{ dir, ".lock" });
+    const lock = cwd.createFile(ctx.io, lock_path, .{ .lock = .exclusive }) catch |e|
+        return ctx.fail("locking {s}: {t}", .{ lock_path, e });
+    defer lock.close(ctx.io);
+    if (saved(ctx, dir, key)) |f| return f;
 
     // Made from scratch each time: it's a few seconds, once per key.
     cwd.deleteTree(ctx.io, build_dir) catch |e| return ctx.fail("removing {s}: {t}", .{ build_dir, e });
@@ -283,6 +289,13 @@ fn ensure(ctx: *Ctx, target: Target, mode: cmake.Mode, language: Language) Ctx.E
     cwd.writeFile(ctx.io, .{ .sub_path = ctx.join(&.{ dir, flags_file }), .data = json }) catch |e|
         return ctx.fail("writing {s}: {t}", .{ flags_file, e });
     return flags;
+}
+
+/// The flags last made in `dir`, if they were made for `key`.
+fn saved(ctx: *Ctx, dir: []const u8, key: []const u8) ?Flags {
+    const bytes = Io.Dir.cwd().readFileAlloc(ctx.io, ctx.join(&.{ dir, flags_file }), ctx.arena, .limited(1 << 20)) catch return null;
+    const f = std.json.parseFromSliceLeaky(Flags, ctx.arena, bytes, .{ .ignore_unknown_fields = true }) catch return null;
+    return if (std.mem.eql(u8, f.key, key)) f else null;
 }
 
 /// Runs a step, showing its output only when it fails.
