@@ -3,6 +3,7 @@
 #include <mbedtls/x509_crt.h>
 #include <psa/crypto.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <utest.h>
 
@@ -18,6 +19,52 @@ UTEST(crypto, loads_the_system_ca_store)
     EXPECT_GT(n, 10);
     // Adding again counts only what this call added.
     EXPECT_EQ(n, dino_tls_load_system_ca(&chain));
+    mbedtls_x509_crt_free(&chain);
+    mbedtls_psa_crypto_free();
+}
+
+// Roots still in system stores (#348): a self-signed root's own signature is
+// never checked, but mbedTLS can't parse a certificate whose signature or key
+// algorithm isn't compiled in, so these two were skipped, and a server that
+// sent one in its chain failed the handshake.
+static const char sha1_root[] = "-----BEGIN CERTIFICATE-----\n"
+                                "MIICEjCCAXugAwIBAgIUBDsz4jOffzXqgM3Neroy0CsamJ8wDQYJKoZIhvcNAQEF\n"
+                                "BQAwGjEYMBYGA1UEAwwPZGlubyBTSEEtMSByb290MCAXDTI2MTIwODAzMzEzMloY\n"
+                                "DzIxMjYxMTE0MDMzMTMyWjAaMRgwFgYDVQQDDA9kaW5vIFNIQS0xIHJvb3QwgZ8w\n"
+                                "DQYJKoZIhvcNAQEBBQADgY0AMIGJAoGBAM0szbY5xWdIvRe1oKObe5IwCNf/xI7v\n"
+                                "lryxsfLyD5bHsQg+2Yvu6l9g90k93gVEM9SY/B0yvxlz9iZMlDfGSCTRScp/uhz6\n"
+                                "YlwjzfoTQ1OgFvcdOWkGfofEjWg9zFxIAdj+j1pMFVEiwybzuqOHip8MGH8cjVe0\n"
+                                "haolnzWmhThDAgMBAAGjUzBRMB0GA1UdDgQWBBQVVNb9g3PcgY6ptvQx5vDp8txz\n"
+                                "fTAfBgNVHSMEGDAWgBQVVNb9g3PcgY6ptvQx5vDp8txzfTAPBgNVHRMBAf8EBTAD\n"
+                                "AQH/MA0GCSqGSIb3DQEBBQUAA4GBAJ9/Wk+iAKOJKoLDYGOxHfArKvb1rNljz8QU\n"
+                                "3wLp7zzZo7O5g+nj5waUeUSJoO9rDBCGf7w2iRuq+OHIrA878rQALYYgGpFvoWcT\n"
+                                "q5B/wwAu69xGk3ncVJ18ZV6r8tvYNBD3qHe42UoFVgywpbC5YsXyYrEhmJLUWXY4\n"
+                                "gGmByYWp\n"
+                                "-----END CERTIFICATE-----\n";
+static const char p521_root[] = "-----BEGIN CERTIFICATE-----\n"
+                                "MIICEjCCAXSgAwIBAgIUYSFQkiMfOtBWFPmpc+hilxWTX1AwCgYIKoZIzj0EAwQw\n"
+                                "GjEYMBYGA1UEAwwPZGlubyBQLTUyMSByb290MCAXDTI2MTIwODAzMzEyN1oYDzIx\n"
+                                "MjYxMTE0MDMzMTI3WjAaMRgwFgYDVQQDDA9kaW5vIFAtNTIxIHJvb3QwgZswEAYH\n"
+                                "KoZIzj0CAQYFK4EEACMDgYYABAFL22P4P7i+CDDCyW5hO+UNxBPIbEIqaWyQZiI4\n"
+                                "qKoKT8JJjfktvI2ih1nkxFIOv6V4HYleNvwiQkJrw1wYgerTrgDHVIvXq/UWiSj2\n"
+                                "9Dxv171wMIS9V2tymQwGVBCgLCaDQU5p4h+BaqTjRLyqsje4/pOV7JcnJuZhWi1P\n"
+                                "aGF7lqlEa6NTMFEwHQYDVR0OBBYEFAuv7XPomyUnmZM9UvRsM3HRZz3sMB8GA1Ud\n"
+                                "IwQYMBaAFAuv7XPomyUnmZM9UvRsM3HRZz3sMA8GA1UdEwEB/wQFMAMBAf8wCgYI\n"
+                                "KoZIzj0EAwQDgYsAMIGHAkF1Bd3ArRSTCqcfCRKk66IwFnfu/pdiKVGmQ+VFND9U\n"
+                                "iGdU8vfZxfC2q3gu0kDignF1QRSMdIp62RLUrBmBe2UjCwJCAVtwbYH/1MxWdqtD\n"
+                                "n/CmX4QDWegMbpAyczl45RToqU9aumLKVt8VOG3rXy8Owqd6V5kzmitpfBU/B/J7\n"
+                                "eCpn79o/\n"
+                                "-----END CERTIFICATE-----\n";
+
+UTEST(crypto, parses_sha1_and_p521_roots)
+{
+    ASSERT_EQ(PSA_SUCCESS, psa_crypto_init());
+    mbedtls_x509_crt chain;
+    mbedtls_x509_crt_init(&chain);
+    EXPECT_EQ(
+        0, mbedtls_x509_crt_parse(&chain, (const unsigned char *)sha1_root, sizeof(sha1_root)));
+    EXPECT_EQ(
+        0, mbedtls_x509_crt_parse(&chain, (const unsigned char *)p521_root, sizeof(p521_root)));
     mbedtls_x509_crt_free(&chain);
     mbedtls_psa_crypto_free();
 }
