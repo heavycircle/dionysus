@@ -19,8 +19,8 @@
 // a pipe holds, so one thread that wrote all, then read all, would hang.
 #define LINES 4000
 
-// On Linux the child is tr, since qemu-user can't exec another emulated
-// program; run this one with --child to try the stdin thread there.
+// On Linux and macOS the child is tr, since qemu-user can't exec another
+// emulated program; run this one with --child to try the stdin thread there.
 #ifdef _WIN32
 #define CHILD(self) { self, "--child", NULL }
 #else

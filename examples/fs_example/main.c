@@ -25,7 +25,7 @@ int main(void)
     remove(SMALL_FILE);
 
     // Make one past 4 GB to see sizes no 32-bit API can report:
-    //   truncate -s 5G bigfile.img        (Linux)
+    //   truncate -s 5G bigfile.img        (Linux, macOS)
     //   fsutil file createnew bigfile.img 5368709120   (Windows)
     if (dino_file_size(BIG_FILE, &size) == 0)
         printf("Size of %s is %" PRIu64 "\n", BIG_FILE, size);

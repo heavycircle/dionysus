@@ -1,7 +1,8 @@
 Third-party software in the dino release archives
 ==================================================
 
-The dino binary is written in Zig and statically linked with no C library:
+The dino binary is written in Zig and statically linked with no C library
+(on macOS it links the system's libSystem, as every Mac program does):
 the code in it that isn't Dionysus's own is Zig's standard library and its
 compiler runtime (compiler_rt), under the license below. The binary also
 carries the Dionysus SDK's sources, which it unpacks for builds; they include
