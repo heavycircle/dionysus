@@ -3,7 +3,12 @@
 #include <string.h>
 #include <utest.h>
 
+#include <dino/core/time.h>
 #include <dino/util/logging.h>
+
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
 
 #include "../src/core/thread_internal.h"
 
@@ -412,5 +417,46 @@ UTEST(logging, threads_write_whole_lines)
     }
     EXPECT_EQ(0, bad);
 }
+
+#ifndef _WIN32
+static void slow_receive(
+    dino_log_level_t level, const char *file, int line, const char *message, void *userdata)
+{
+    (void)level, (void)file, (void)line, (void)message, (void)userdata;
+    dino_sleep_ms(100);
+}
+
+static int log_once(void *arg)
+{
+    (void)arg;
+    DINO_LOG_INFO("blocked behind the others");
+    return 0;
+}
+
+static uint64_t cpu_us(void)
+{
+    struct rusage ru;
+    getrusage(RUSAGE_SELF, &ru);
+    return (uint64_t)(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) * 1000000
+        + (uint64_t)(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec);
+}
+
+// Threads waiting for a slow write (a paused pipe reader, a slow callback)
+// sleep rather than spin (#347).
+UTEST(logging, threads_wait_for_a_slow_write_without_spinning)
+{
+    dino_log_set_level(DINO_LOG_LEVEL_INFO);
+    dino_log_set_callback(slow_receive, NULL);
+    dino__thread_t threads[NUM_THREADS];
+    uint64_t       before = cpu_us();
+    for (int i = 0; i < NUM_THREADS; i++)
+        ASSERT_EQ(0, dino__thread_create(&threads[i], log_once, NULL));
+    for (int i = 0; i < NUM_THREADS; i++)
+        dino__thread_join(threads[i], NULL);
+    uint64_t spent = cpu_us() - before;
+    dino_log_set_callback(NULL, NULL);
+    EXPECT_LT(spent, (uint64_t)150000);
+}
+#endif
 
 UTEST_MAIN()
