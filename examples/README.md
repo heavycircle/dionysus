@@ -1,7 +1,7 @@
 # Examples
 
 One small, standalone CMake project per SDK feature. Each shows the `dino_*` call to use where
-Linux (musl) and Windows (MinGW-w64) differ, and builds unchanged for every target.
+Linux (musl), Windows (MinGW-w64) and macOS differ, and builds unchanged for every target.
 
 ```sh
 dino run -C examples/network_example          # build for the host and run
@@ -9,8 +9,8 @@ dino build --all -C examples/network_example  # build for every target
 dino run arm64 -C examples/io_example         # run a foreign target under qemu/wine
 ```
 
-Every example runs without arguments. `tests/examples.sh`, and so CI, builds each one for all 13
-targets and runs it that way; the socket examples check every step and exit nonzero on failure.
+Every example runs without arguments. `tests/examples.sh`, and so CI, builds each one for all 15
+targets and runs it that way (the macOS builds on a Mac); the socket examples check every step and exit nonzero on failure.
 
 | **Category** | **Location**                                             | **SDK header**                          | **Description**                                                                                                                                                                                                                                                              |
 | ------------ | -------------------------------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

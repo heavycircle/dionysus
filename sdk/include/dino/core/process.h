@@ -134,13 +134,14 @@ typedef struct
  * The child inherits only its stdin, stdout and stderr, never other handles or
  * sockets of the parent, even ones opened without the SDK and without
  * close-on-exec. On Linux those are closed in the child by listing
- * /proc/self/fd, or without /proc by checking every descriptor up to the
- * limit (slower). Either way one that another thread opens during the spawn
- * can still reach it. On Windows the SDK's own spawns pass only the three
- * handles, but a CreateProcess with inheritance on another thread, outside the
- * SDK (system(), _popen, a library), can inherit the child's pipe ends while
- * a spawn runs, and then the pipe sees no end of file until that program
- * exits.
+ * /proc/self/fd, or without /proc by checking every descriptor up to the limit
+ * (slower). Either way one that another thread opens during the spawn can still
+ * reach it. macOS closes everything the spawn doesn't name itself
+ * (POSIX_SPAWN_CLOEXEC_DEFAULT), so nothing gets through there. On Windows the
+ * SDK's own spawns pass only the three handles, but a CreateProcess with
+ * inheritance on another thread, outside the SDK (system(), _popen, a library),
+ * can inherit the child's pipe ends while a spawn runs, and then the pipe sees
+ * no end of file until that program exits.
  *
  * On Windows a parent without a console (a GUI program, a service) starts
  * console programs without a console window of their own.

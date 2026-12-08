@@ -35,7 +35,9 @@ void dino_tls_set_socket(struct mbedtls_ssl_context *ssl, dino_socket_t sock);
  *
  * On Linux the file in SSL_CERT_FILE, else the first CA bundle found where
  * distributions keep it (/etc/ssl/certs/ca-certificates.crt and others). On
- * Windows the certificates of the system's ROOT store. Certificates mbedTLS
+ * macOS the same, where /etc/ssl/cert.pem holds Apple's roots but not ones
+ * added to the Keychain. On Windows the certificates of the system's ROOT
+ * store. Certificates mbedTLS
  * can't parse are skipped.
  *
  * @param  chain  An initialized mbedtls_x509_crt.

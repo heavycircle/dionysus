@@ -18,7 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/heavycircle/dionysus" alt="MIT license"></a>
 </p>
 
-Write C once and get tiny, fully static executables for Linux and Windows on x86, ARM, PowerPC and MIPS, from any machine, with one command:
+Write C once and get tiny executables for Linux, Windows and macOS on x86, ARM, PowerPC and MIPS, from any machine, with one command:
 
 ```sh
 dino init hello && cd hello
@@ -29,6 +29,8 @@ dino build --all
 build/arm/hello (7.5 KiB)
 build/arm64/hello (7.5 KiB)
 build/i386/hello (5.8 KiB)
+build/macos-arm64/hello (49.7 KiB)
+build/macos-x86_64/hello (17.3 KiB)
 build/mips/hello (9.8 KiB)
 build/mips64/hello (12.5 KiB)
 build/mips64el/hello (12.5 KiB)
@@ -41,11 +43,11 @@ build/win64/hello.exe (57.5 KiB)
 build/x86_64/hello (7.3 KiB)
 ```
 
-Linux builds are static ELF executables linked against musl; Windows builds are PE executables linked against MinGW-w64. (The Windows sizes are a known regression, #26.)
+Linux builds are static ELF executables linked against musl; Windows builds are PE executables linked against MinGW-w64, also static; macOS builds are Mach-O executables linked against the system's libSystem, as every macOS program is. (The Windows sizes are a known regression, #26.)
 
 Dionysus is two things:
 
-- **The `dino_*` SDK**, a small C portability layer over the places where Linux and Windows disagree: sockets, `poll`/`select`, threads, mutexes, large files and process startup. Code written against it builds unchanged for every target.
+- **The `dino_*` SDK**, a small C portability layer over the places where Linux, Windows and macOS disagree: sockets, `poll`/`select`, threads, mutexes, large files and process startup. Code written against it builds unchanged for every target.
 - **`dino`**, a single executable that carries the SDK and a CMake toolchain built on `zig cc`. Projects are ordinary CMake projects; `dino` cross-compiles them, and runs the results through qemu-user or wine when the target isn't the host.
 
 | Target         | Triple                    |     | Target     | Triple                     |
@@ -65,7 +67,7 @@ Stable since 1.0. The `dino` commands, the CMake functions and the SDK's API fol
 
 ## Getting dino
 
-Download the archive for your platform from the [latest release](https://github.com/heavycircle/dionysus/releases/latest) (Linux x86_64 and aarch64 as `.tar.xz`, Windows x86_64 as `.zip`; Windows hosts are not yet tested), and put `dino` on your `PATH`:
+Download the archive for your platform from the [latest release](https://github.com/heavycircle/dionysus/releases/latest) (Linux and macOS, x86_64 and aarch64, as `.tar.xz`; Windows x86_64 as `.zip`, though Windows hosts are not yet tested; see [installing](docs/guide/install.md) for the Mac steps), and put `dino` on your `PATH`:
 
 ```sh
 tar -xJf dino-<version>-x86_64-linux.tar.xz
@@ -74,7 +76,7 @@ dino doctor                               # checks zig, cmake, a generator, qemu
 dino completions                          # tab completion for bash, fish or zsh (optional)
 ```
 
-`dino` is a single static executable with the SDK inside it. Building projects with it requires [Zig 0.17.1](https://ziglang.org/download/) and CMake 3.20+ on your `PATH`. `qemu-user` and `wine` are only needed to _run_ foreign targets.
+`dino` is a single executable with the SDK inside it (static on Linux). Building projects with it requires [Zig 0.17.1](https://ziglang.org/download/) and CMake 3.20+ on your `PATH`. `qemu-user` and `wine` are only needed to _run_ foreign targets.
 
 To build `dino` from source instead:
 

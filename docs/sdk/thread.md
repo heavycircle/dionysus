@@ -57,7 +57,7 @@ int main(void)
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `dino_cond_init(&cond)`                  | Initialize a `pthread_cond_t` whose timed waits follow the monotonic clock, in place of `pthread_cond_init`. Signal, broadcast, plain waits and `pthread_cond_destroy` are the pthread calls. | `0`, `-1`                                     |
 | `dino_cond_timedwait(&cond, &mutex, ms)` | Like `pthread_cond_wait`, but give up after `ms` milliseconds (`-1`: never, `0`: check once). The caller holds `mutex`; wakeups can be spurious, so loop on the condition.                    | `0` when woken, `DINO_TIMEOUT`, `-1` on error |
-| `dino_thread_current_id()`               | The calling thread's OS thread ID (`gettid`, `GetCurrentThreadId`), unique among running threads, for logs.                                                                                   | the ID                                        |
+| `dino_thread_current_id()`               | The calling thread's OS thread ID (`gettid`, `pthread_threadid_np` on macOS, `GetCurrentThreadId`), unique among running threads, for logs.                                                   | the ID                                        |
 
 ## Why these two
 

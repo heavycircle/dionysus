@@ -21,8 +21,8 @@ extern "C"
 /**
  * Identify the calling thread.
  *
- * @return The OS thread ID (gettid / GetCurrentThreadId), unique among running
- *         threads of the system.
+ * @return The OS thread ID (gettid, pthread_threadid_np on macOS,
+ *         GetCurrentThreadId), unique among running threads of the system.
  */
 uint64_t dino_thread_current_id(void);
 
@@ -30,8 +30,9 @@ uint64_t dino_thread_current_id(void);
  * Initialize a condition variable for dino_cond_timedwait, in place of
  * pthread_cond_init. Its timed waits follow the monotonic clock, so setting the
  * system time doesn't shorten or extend them. pthread_condattr_setclock can't
- * do that on Windows. Destroy it with pthread_cond_destroy; signal, broadcast
- * and plain waits are the pthread calls.
+ * do that on Windows, and macOS doesn't have it. Destroy it with
+ * pthread_cond_destroy; signal, broadcast and plain waits are the pthread
+ * calls.
  *
  * @param  cond  Condition variable to initialize.
  * @return 0 on success, -1 on failure.

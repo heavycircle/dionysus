@@ -100,7 +100,7 @@ dino_tests(LIBRARIES acme::log)
 
 Rules and recommendations:
 
-- **Static libraries.** Every dino executable is static (on Windows, all but the system's C runtime DLL), so define `STATIC` (or `INTERFACE`,
+- **Static libraries.** Every dino executable is static (on Windows, all but the system's C runtime DLL; on macOS, all but libSystem), so define `STATIC` (or `INTERFACE`,
   for header-only) libraries.
 - **Link the SDK like any project.** `dino_core`, `dino_util` and the `dino_*` CMake functions are
   available in a library's `CMakeLists.txt`. Link them `PUBLIC` if your headers include SDK headers,
@@ -284,4 +284,4 @@ While libraries are being added, `dino_test()` with `LIBRARIES` does nothing. Wi
 | `add_library cannot create target "..." because another target with the same name already exists` | Two libraries, or a library and the SDK or the project, define the same target name.                                                                       |
 | `dino_test(test_main): the library in ... already has a test target with this name`               | A library creates its test targets in every project. Give its `dino_test()` calls `LIBRARIES`, as described under [Writing a library](#writing-a-library). |
 | `set_tests_properties Can not find test to add properties to: ...`                                | A library sets properties on its own test outside a guard; see [Writing a library](#writing-a-library).                                                    |
-| `... needs the dino SDK 0.6 or newer`                                                             | The library's own version check: update `dino`.                                                                                                            |
+| `... needs the dino SDK 1.3 or newer`                                                             | The library's own version check: update `dino`.                                                                                                            |

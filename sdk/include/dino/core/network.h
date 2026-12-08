@@ -16,12 +16,13 @@ extern "C"
 
 // Sockets are the POSIX calls on every target, on a dino_socket_t, except for
 // the calls below, which differ in ways the standard names can't hide: a
-// Windows socket isn't a file descriptor, send raises SIGPIPE on Linux, and
+// Windows socket isn't a file descriptor, send raises SIGPIPE on Linux and
+// macOS, and
 // inheritance, would-block errors and oversized datagrams differ.
 
 /**
- * A socket: the operating system's own, an int descriptor on Linux and a
- * SOCKET (an unsigned pointer-sized integer) on Windows, so it passes to the
+ * A socket: the operating system's own, an int descriptor on Linux and macOS
+ * and a SOCKET (an unsigned pointer-sized integer) on Windows, so it passes to the
  * POSIX calls (bind, listen, recv, sendto, setsockopt, getsockname, shutdown,
  * poll, ...) without a cast. Unlike the other handles it is an integer; they
  * are pointer types, so none of them can be passed where a socket is
@@ -63,7 +64,8 @@ int dino_net_init(void);
 dino_socket_t dino_socket_create(int domain, int type, int protocol);
 
 /**
- * Close the socket and free it: close(2) on Linux, closesocket on Windows.
+ * Close the socket and free it: close(2) on Linux and macOS, closesocket on
+ * Windows.
  *
  * Not a way to stop another thread blocked in an accept or receive on it:
  * Windows wakes that thread, Linux doesn't (there shutdown(2) does, and the
@@ -110,8 +112,8 @@ int dino_socket_connect(dino_socket_t sock, const struct sockaddr *addr, socklen
 
 /**
  * Connect, giving up after timeout_ms. A plain blocking connect waits as long
- * as the system's own limit, about 21 seconds on Windows and two minutes or
- * more on Linux. Since 1.0.
+ * as the system's own limit, about 21 seconds on Windows, 75 on macOS and two
+ * minutes or more on Linux. Since 1.0.
  *
  * The socket is blocking afterwards, whatever it was before: Windows can't say
  * which mode a socket is in, so the mode can't be put back. After
@@ -131,8 +133,9 @@ int dino_socket_connect_timeout(
     dino_socket_t sock, const struct sockaddr *addr, socklen_t len, int timeout_ms);
 
 /**
- * Send, as send(2) does, without raising SIGPIPE on Linux: a closed peer
- * fails the call with DINO_EPIPE on every platform.
+ * Send, as send(2) does, without raising SIGPIPE on Linux and macOS: a closed
+ * peer fails the call with DINO_EPIPE or DINO_ECONNRESET (Windows reports it
+ * as a reset) on every platform.
  *
  * @param  sock   Connected socket.
  * @param  buf    Data to send.
@@ -206,8 +209,8 @@ int dino_socket_set_reuseaddr(dino_socket_t sock, int enable);
 int dino_socket_set_timeouts(dino_socket_t sock, int recv_ms, int send_ms);
 
 /**
- * Set sock to non-blocking or blocking mode: fcntl(O_NONBLOCK) on Linux,
- * ioctlsocket(FIONBIO) on Windows, which has no fcntl.
+ * Set sock to non-blocking or blocking mode: fcntl(O_NONBLOCK) on Linux and
+ * macOS, ioctlsocket(FIONBIO) on Windows, which has no fcntl.
  *
  * @param  sock    Socket to configure.
  * @param  enable  Non-zero for non-blocking, 0 for blocking.

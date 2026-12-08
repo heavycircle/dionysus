@@ -14,15 +14,18 @@ extern "C"
 
 /**
  * Event loop: register sockets, pipes and processes with the events you care
- * about, then wait for any of them to become ready. Built on epoll on Linux and on an I/O
- * completion port on Windows, so a wait costs the same with ten sockets or ten thousand, unlike
- * poll and select.
+ * about, then wait for any of them to become ready. Built on epoll on Linux, kqueue on macOS and
+ * an I/O completion port on Windows, so a wait costs the same with ten sockets or ten thousand,
+ * unlike poll and select.
  *
  * Readiness is level-triggered: a socket that is still readable is reported
  * again by the next wait. DINO_EVENT_ONESHOT reports it once and then disarms
  * it until dino_event_mod_socket, so that one event goes to one thread when
  * several threads wait on the same loop. Without it, one ready socket wakes
- * every waiting thread on Linux and one of them on Windows.
+ * every waiting thread on Linux, possibly several on macOS, and one of them on
+ * Windows. kqueue watches the two directions apart, so on macOS ONESHOT
+ * disarms each after its own event: one READ and one WRITE (or HANGUP) can
+ * come before the next mod, as one item when they come in one wait.
  *
  * Every function may be called from any thread, including while another thread
  * is blocked in dino_event_wait, except dino_event_loop_destroy.
@@ -79,7 +82,7 @@ void dino_event_loop_destroy(dino_event_loop_t loop);
  *
  * READ and WRITE are reported only when asked for. Add a socket once it is
  * connected, connecting or listening: before that Linux reports HANGUP at
- * once and Windows reports nothing.
+ * once and macOS and Windows report nothing.
  *
  * @param  loop      Loop to add to.
  * @param  sock      Socket to watch.
@@ -154,7 +157,8 @@ int dino_event_del_pipe(dino_event_loop_t loop, dino_pipe_t pipe);
  * which must come before dino_process_wait (that frees the process). After the
  * event, dino_process_wait returns at once.
  *
- * On Linux this needs pidfds (Linux 5.3); without them it fails.
+ * On Linux this needs pidfds (Linux 5.3); without them it fails. macOS watches
+ * the process itself (EVFILT_PROC).
  *
  * @param  loop      Loop to add to.
  * @param  process   Process from dino_process_spawn, not yet waited for.
@@ -190,8 +194,9 @@ int dino_event_wait(dino_event_loop_t loop, dino_event_t *out, int max, int time
  * is waiting, at the next wait. Wakes not yet reported are merged into one.
  * Use it to stop a loop or hand it work from another thread.
  *
- * Safe in a signal handler (it writes to an eventfd on Linux; on Windows a
- * console handler runs on a thread of its own), but it may change errno, so
+ * Safe in a signal handler (it writes to an eventfd on Linux and triggers an
+ * EVFILT_USER event on macOS; on Windows a console handler runs on a thread of
+ * its own), but it may change errno, so
  * save and restore errno around it.
  *
  * @param  loop  Loop to wake.

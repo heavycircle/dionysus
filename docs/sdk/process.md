@@ -8,7 +8,7 @@ that matter are handled for you:
 
 - **Arguments** reach the child exactly as given. Windows has no argument array, only one command
   line, so the SDK quotes each argument by the rules the child's C runtime uses to split it again. The exception is a Windows program that reads its command line itself; `cmd.exe` is one, as described under the function table below.
-- **How it ended** comes back the same way, as a `dino_process_status_t`: `signal` is `0` when the program exited and `code` is its exit code (`0`-`255` on Linux and macOS, the full 32-bit value on Windows). A signal on Linux and macOS, or a crash on Windows, sets `signal` to the matching `<signal.h>` number (`SIGSEGV` for an access violation, ...), so `if (status.signal)` is a portable crash test. After `dino_process_kill`, both platforms report `signal` `9` and `code` `DINO_EXIT_KILLED` (137).
+- **How it ended** comes back the same way, as a `dino_process_status_t`: `signal` is `0` when the program exited and `code` is its exit code (`0`-`255` on Linux and macOS, the full 32-bit value on Windows). A signal on Linux and macOS, or a crash on Windows, sets `signal` to the matching `<signal.h>` number (`SIGSEGV` for an access violation, ...), so `if (status.signal)` is a portable crash test. After `dino_process_kill`, every platform reports `signal` `9` and `code` `DINO_EXIT_KILLED` (137).
 - **Inheritance:** the child gets only its stdin, stdout and stderr, never the parent's other files,
   sockets or pipes. That includes descriptors you opened yourself without close-on-exec: on Linux
   the SDK closes them in the child by listing `/proc/self/fd`, or, without `/proc` (a chroot, an initramfs, a container that doesn't mount it), by checking every descriptor up to the limit, which is slower. One another thread opens during the spawn can still get through. macOS closes everything the spawn doesn't name itself (`POSIX_SPAWN_CLOEXEC_DEFAULT`), so nothing gets through there. On Windows the SDK's own spawns are airtight, but a `CreateProcess` with inheritance on another thread outside the SDK (`system()`, `_popen`, a library) can inherit the child's pipe ends while a spawn runs; the pipe then sees no end of file until that program exits.
@@ -105,7 +105,7 @@ dino_process_wait(child, &status);
 
 - **`argv[0]`:** a path, or a bare name looked up on `PATH`. Windows also adds `.exe` and looks in a
   few system directories first. A relative path such as `./tool` or `bin/tool` is found from `cwd`
-  when that is set, on both platforms (Windows adds `.exe` to it too).
+  when that is set, on every platform (Windows adds `.exe` to it too).
 - **Batch files:** a `.bat` or `.cmd` file runs under `cmd.exe`, which reads `&`, `|`, `<`, `>` and
   `^` in its command line as commands of its own. The SDK quotes every argument so they stay literal,
   and refuses (returns `-1` for) an argument containing `"`, `%` or a line break, which quoting can't
@@ -197,7 +197,7 @@ if (dino_process_wait_timeout(p, 5000, &status) == DINO_TIMEOUT)
 ```
 
 - **The group is a process group on Linux and macOS, and a process group plus a job object on Windows.** On Linux and macOS a descendant that leaves the group (`setsid`, as daemons do) survives `dino_process_kill_tree`; on Windows nothing leaves the job.
-- **The terminal's Ctrl-C no longer reaches the group,** on either platform: the parent decides when it stops.
+- **The terminal's Ctrl-C no longer reaches the group,** on any platform: the parent decides when it stops.
 - **On Linux and macOS, a child in its own group that reads the terminal is stopped** (`SIGTTIN`), since the terminal belongs to the parent's group. Give it `DINO_STDIO_NULL` or a pipe for stdin.
 - **Without `new_group`,** `dino_process_terminate` sends `SIGTERM` to the child alone on Linux and macOS, and fails with `DINO_ENOTSUP` on Windows, which can only ask a whole group. `dino_process_kill_tree` fails with `DINO_EINVAL`.
 - **Windows needs a console** to send `CTRL_BREAK_EVENT`: in a program without one (a GUI program, a service), `dino_process_terminate` fails with `DINO_ENOTSUP`. Use `dino_process_kill_tree`.
