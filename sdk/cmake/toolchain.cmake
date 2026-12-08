@@ -13,11 +13,13 @@ endif()
 
 # Left empty when cross-compiling. What CMake reports when it builds on that
 # platform itself, since projects and third-party modules match on it:
-# `uname -m` on Linux, PROCESSOR_ARCHITECTURE on Windows. An architecture with
-# no entry keeps zig's name.
+# `uname -m` on Linux and macOS, PROCESSOR_ARCHITECTURE on Windows. An
+# architecture with no entry keeps zig's name.
 string(REGEX REPLACE "-.*" "" CMAKE_SYSTEM_PROCESSOR "${ZIG_TARGET}")
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
     set(dino_native_names x86_64=AMD64 aarch64=ARM64)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    set(dino_native_names aarch64=arm64)
 else()
     set(dino_native_names x86=i686 arm=armv7l powerpc=ppc powerpc64=ppc64 powerpc64le=ppc64le
         mipsel=mips mips64el=mips64)
