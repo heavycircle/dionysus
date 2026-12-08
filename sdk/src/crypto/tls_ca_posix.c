@@ -1,5 +1,8 @@
 #include <mbedtls/x509_crt.h>
 #include <stdlib.h>
+#ifdef __APPLE__
+#include <unistd.h>
+#endif
 
 #include <dino/core/error.h>
 #include <dino/util/tls.h>
@@ -25,8 +28,14 @@ static int count(const mbedtls_x509_crt *chain)
 
 int dino_tls_load_system_ca(struct mbedtls_x509_crt *chain)
 {
-    int         before = count(chain);
-    const char *env    = getenv("SSL_CERT_FILE"); // OpenSSL's override
+    int before = count(chain);
+    // OpenSSL's override, ignored in a setuid or setcap program, as OpenSSL
+    // does, so the caller's environment can't pick its trust roots.
+#ifdef __APPLE__
+    const char *env = issetugid() ? NULL : getenv("SSL_CERT_FILE");
+#else
+    const char *env = secure_getenv("SSL_CERT_FILE");
+#endif
     if (env && *env)
         mbedtls_x509_crt_parse_file(chain, env);
     else
