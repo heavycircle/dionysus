@@ -67,6 +67,9 @@ int dino__error_from_code(long os_code)
     case ENOTCONN:
         return DINO_ENOTCONN;
     case ENOSYS:
+#if ENOTSUP != EOPNOTSUPP
+    case ENOTSUP:
+#endif
     case EOPNOTSUPP:
     case EPROTONOSUPPORT:
         return DINO_ENOTSUP;
