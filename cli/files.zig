@@ -61,7 +61,7 @@ pub const Folder = struct {
 
     pub fn find(f: Folder, file: []const u8) ?Program {
         for (f.programs) |p| {
-            if (std.mem.eql(u8, p.file, file)) return p;
+            if (sameName(p.file, file)) return p;
         }
         return null;
     }
@@ -127,16 +127,17 @@ pub fn resolve(ctx: *Ctx, project: []const u8, project_given: bool, file_args: [
     next: for (file_args) |file| {
         const base = std.fs.path.basename(file);
         for (chosen.items) |c| {
-            if (std.mem.eql(u8, c.file, base)) continue :next;
+            if (sameName(c.file, base)) continue :next;
         }
         if (folder.find(base)) |p| {
             chosen.append(ctx.arena, p) catch @panic("OOM");
             continue;
         }
         for (folder.skipped) |s| {
-            if (std.mem.eql(u8, s.file, base)) return ctx.fail("{s}: {s}", .{ file, s.reason });
+            if (sameName(s.file, base)) return ctx.fail("{s}: {s}", .{ file, s.reason });
         }
-        unreachable; // a source file in the folder is either a program or skipped
+        // Neither a regular file nor a link to one: a FIFO, a device.
+        return ctx.fail("{s}: not a source file in {s}", .{ file, dir });
     }
     return .{ .folder = try writeProject(ctx, folder), .chosen = chosen.items };
 }
@@ -173,6 +174,15 @@ pub fn shown(ctx: *Ctx, folder: Folder, file: []const u8) []const u8 {
     return ctx.join(&.{ folder.dir, file });
 }
 
+/// A file name as the file system matches it: macOS and Windows ignore case
+/// by default, so `Day01.c` names `day01.c` there.
+fn sameName(a: []const u8, b: []const u8) bool {
+    return switch (builtin.os.tag) {
+        .macos, .windows => std.ascii.eqlIgnoreCase(a, b),
+        else => std.mem.eql(u8, a, b),
+    };
+}
+
 /// The folder's source files, sorted, as programs.
 pub fn scan(ctx: *Ctx, dir: []const u8) Ctx.Error!Folder {
     const abs = try absolute(ctx, dir);
@@ -182,8 +192,10 @@ pub fn scan(ctx: *Ctx, dir: []const u8) Ctx.Error!Folder {
     var found: std.ArrayList([]const u8) = .empty;
     var it = handle.iterate();
     while (it.next(ctx.io) catch |e| return ctx.fail("reading {s}: {t}", .{ dir, e })) |entry| {
-        if (entry.kind != .file and entry.kind != .sym_link) continue;
         if (!isSource(entry.name)) continue;
+        // Some file systems don't say what an entry is in the listing.
+        const kind = if (entry.kind == .unknown) (handle.statFile(ctx.io, entry.name, .{}) catch continue).kind else entry.kind;
+        if (kind != .file and kind != .sym_link) continue;
         found.append(ctx.arena, ctx.arena.dupe(u8, entry.name) catch @panic("OOM")) catch @panic("OOM");
     }
     std.mem.sort([]const u8, found.items, {}, lessThan);
@@ -233,14 +245,16 @@ fn classify(arena: std.mem.Allocator, sorted: []const []const u8) Classified {
     return .{ .programs = kept.items, .skipped = skipped.items };
 }
 
-/// Letters, digits, `_` and `-` are kept; anything else becomes `_`. The name
-/// is the program's file name too.
+/// Letters, digits, `_` and `-` are kept; anything else becomes `_`, and so
+/// does a leading `-`, which `cmake --build --target` would take for an
+/// option. The name is the program's file name too.
 pub fn targetName(arena: std.mem.Allocator, base: []const u8) []const u8 {
     if (base.len == 0) return "app";
     const name = arena.dupe(u8, base) catch @panic("OOM");
     for (name) |*c| {
         if (!std.ascii.isAlphanumeric(c.*) and c.* != '_' and c.* != '-') c.* = '_';
     }
+    if (name[0] == '-') name[0] = '_';
     return name;
 }
 
@@ -269,6 +283,11 @@ pub const folder_file = "folder";
 /// the folder with its path. The file is rewritten only when the folder's
 /// programs change, so CMake reconfigures only then.
 pub fn writeProject(ctx: *Ctx, folder: Folder) Ctx.Error!Folder {
+    // A line break would end the comment the folder goes in, and `]==]` the
+    // bracket argument a file goes in: either would put the rest of the name
+    // into the project as CMake code.
+    try plainName(ctx, folder.abs);
+    for (folder.programs) |p| try plainName(ctx, p.file);
     var hasher = std.hash.Wyhash.init(0);
     hasher.update(folder.abs);
     const dir = ctx.join(&.{ try sdk_cache.home(ctx), "files", ctx.sprint("{s}-{x:0>16}", .{ targetName(ctx.arena, std.fs.path.basename(folder.abs)), hasher.final() }) });
@@ -279,6 +298,11 @@ pub fn writeProject(ctx: *Ctx, folder: Folder) Ctx.Error!Folder {
     var out = folder;
     out.project = try absolute(ctx, dir);
     return out;
+}
+
+fn plainName(ctx: *Ctx, name: []const u8) Ctx.Error!void {
+    if (std.mem.indexOfAny(u8, name, "\r\n") != null or std.mem.indexOf(u8, name, "]==]") != null)
+        return ctx.fail("{s}: a line break or ']==]' in a path can't go into the generated project; rename it", .{name});
 }
 
 fn writeIfChanged(ctx: *Ctx, path: []const u8, data: []const u8) Ctx.Error!void {
@@ -310,6 +334,13 @@ pub fn projectText(ctx: *Ctx, folder: Folder) []const u8 {
         text.appendSlice(ctx.arena, line) catch @panic("OOM");
     }
     return text.items;
+}
+
+test targetName {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    try std.testing.expectEqualStrings("_v", targetName(arena.allocator(), "-v"));
+    try std.testing.expectEqualStrings("day-01", targetName(arena.allocator(), "day-01"));
 }
 
 test isSource {
