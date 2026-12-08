@@ -21,7 +21,7 @@ int unsetenv(const char *name);
 _CRTIMP __typeof__(_putenv) _putenv __attribute__((deprecated(
     "_putenv() is Windows-only and treats an empty value as unset; use setenv() or unsetenv() from <stdlib.h>, which work on every target")));
 #else
-#if (defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE)) \
+#if (defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE) || defined(__APPLE__)) \
     && (!defined(__APPLE__) || __DARWIN_C_LEVEL >= __DARWIN_C_FULL)
 __typeof__(putenv) putenv __attribute__((deprecated(
     "putenv() keeps the caller's string and is _putenv() on Windows; use setenv() from <stdlib.h>, which works on every target")));

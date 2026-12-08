@@ -23,7 +23,10 @@ void raw_common(void)
     pthread_cond_t  c;
     pthread_once_t  once = PTHREAD_ONCE_INIT;
 
-#if defined(_WIN32) || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)
+    // Darwin declares it by its own level, which _POSIX_C_SOURCE lowers.
+#if (defined(_WIN32) || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE) || defined(__APPLE__)) \
+    && (!defined(__APPLE__) || __DARWIN_C_LEVEL >= __DARWIN_C_FULL)
+#define USLEEP_WARNS
     usleep(1); // expected-warning {{usleep() rounds down to whole milliseconds}}
 #endif
     // glibc declares it only with POSIX feature macros (raw_strict leaves them out).
@@ -42,7 +45,7 @@ void raw_common(void)
     // reports it: documented, with DINO_PLATFORM_CALL as the way out.
     (void)VENDOR_CLOCK_MACRO(&attr); // expected-warning {{dino_cond_timedwait() from <dino/core/thread.h>}}
     (void)DINO_PLATFORM_CALL(VENDOR_CLOCK_MACRO(&attr));
-#elif !defined(_GNU_SOURCE) && !defined(_DEFAULT_SOURCE)
+#elif !defined(_GNU_SOURCE) && !defined(_DEFAULT_SOURCE) && !defined(USLEEP_WARNS)
     // expected-no-diagnostics
 #endif
 
