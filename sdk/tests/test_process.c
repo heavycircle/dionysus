@@ -7,6 +7,7 @@
 #endif
 
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1126,11 +1127,16 @@ UTEST(process, run_caps_collected_output)
     EXPECT_EQ(0, strncmp(r.out, "0123456789", 10));
     dino_process_result_free(&r);
 
-    opts.max_output = 1u << 20;
-    ASSERT_EQ(0, dino_process_run(argv, &opts, &r));
-    EXPECT_EQ(0, r.truncated);
-    EXPECT_GT(r.out_len, (size_t)100000);
-    dino_process_result_free(&r);
+    // SIZE_MAX, a natural way to write "no limit", as 0 is (#345).
+    size_t limits[] = { 1u << 20, SIZE_MAX };
+    for (int i = 0; i < 2; i++)
+    {
+        opts.max_output = limits[i];
+        ASSERT_EQ(0, dino_process_run(argv, &opts, &r));
+        EXPECT_EQ(0, r.truncated);
+        EXPECT_GT(r.out_len, (size_t)100000);
+        dino_process_result_free(&r);
+    }
 }
 
 UTEST(process, run_feeds_input_while_reading)
