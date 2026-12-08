@@ -133,7 +133,7 @@ and a client each with their own loop, holding 1000 connections at once.
 - A refused non-blocking `connect` reports `ERROR` (with `WRITE`, if watched for it), and on Linux and macOS `HANGUP`, and `READ` if watched for it, too. Read the reason with `dino_socket_error`.
 - A socket that is neither connected, connecting nor listening reports `HANGUP` at once on Linux
   (with `WRITE`, if watched for it) and nothing on macOS and Windows. Add a socket after `connect` or `listen`.
-- `ONESHOT` on a socket watched for both `READ` and `WRITE` disarms the whole socket on Linux and Windows after its first event. kqueue watches the two directions separately, so on macOS each fires once: a `READ` event can be followed by one `WRITE` event before the next `mod`, never two of the same. A handler that watches one direction at a time sees no difference.
+- `ONESHOT` on a socket watched for both `READ` and `WRITE` disarms the whole socket on Linux and Windows after its first event. kqueue watches the two directions separately, so on macOS each fires once: a `READ` event can be followed by one `WRITE` event before the next `mod`, never two of the same. The end of the stream comes through the read side, so a socket watched for `WRITE` alone can likewise get one `HANGUP` event besides its `WRITE` event. In one wait the two directions of a socket always come as one item.
 
 ## Functions
 
