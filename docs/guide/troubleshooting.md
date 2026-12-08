@@ -80,10 +80,14 @@ Switch to it, or opt out for that call, file, target or project.
 
 Install `qemu-user` (or `qemu-user-static`), or run in the [Docker image](docker.md).
 
-**`wine is needed to run win64 binaries on Linux; install wine (or use the dino Docker image)`**
+**`wine is needed to run win64 binaries; install wine (or use the dino Docker image)`**
 
 Install wine. For `win32`, 32-bit wine too (`dpkg --add-architecture i386` then `wine32:i386` on
-Debian and Ubuntu). Already in the Docker image? It's the arm64 one, which has no wine: add `--platform linux/amd64` (see [Docker](docker.md)).
+Debian and Ubuntu). On a Mac, `brew install --cask wine-stable` (`win64` only).
+
+**`win64 binaries cannot be run on this host`** (or any other target)
+
+No runner exists for that target on this kind of machine, so `dino run` and `dino test` refuse it, and `dino test --all` skips it: the macOS targets anywhere but a Mac, the Linux targets on a Mac, `win32` on a Mac, and `win32` and `win64` on an ARM64 Linux machine, where wine runs only ARM programs. In the arm64 Docker image, add `--platform linux/amd64` to run the Windows builds (see [Docker](docker.md)).
 
 **`exec format error`** when running a foreign binary directly
 
