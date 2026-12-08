@@ -69,6 +69,28 @@ UTEST(crypto, parses_sha1_and_p521_roots)
     mbedtls_psa_crypto_free();
 }
 
+#ifndef _WIN32
+UTEST(crypto, ssl_cert_file_replaces_the_bundle)
+{
+    char path[] = "/tmp/dino_ca_XXXXXX";
+    int  fd     = mkstemp(path);
+    ASSERT_NE(-1, fd);
+    FILE *f = fdopen(fd, "w");
+    fputs(sha1_root, f);
+    fputs(p521_root, f);
+    fclose(f);
+    setenv("SSL_CERT_FILE", path, 1);
+    ASSERT_EQ(PSA_SUCCESS, psa_crypto_init());
+    mbedtls_x509_crt chain;
+    mbedtls_x509_crt_init(&chain);
+    EXPECT_EQ(2, dino_tls_load_system_ca(&chain));
+    mbedtls_x509_crt_free(&chain);
+    mbedtls_psa_crypto_free();
+    unsetenv("SSL_CERT_FILE");
+    remove(path);
+}
+#endif
+
 // SHA-256("abc") from FIPS 180-2, and an AES-128-GCM round trip.
 UTEST(crypto, psa_primitives)
 {
