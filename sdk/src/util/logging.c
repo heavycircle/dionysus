@@ -9,7 +9,11 @@
 #include <string.h>
 #include <time.h>
 
-#include "../core/thread_internal.h"
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 #define LINE_BYTES 1024
 #define MS_PER_DAY 86400000ULL
@@ -22,24 +26,34 @@ static void               *callback_userdata;
 
 // Held while a line is written and while the output is switched, so once
 // dino_log_set_output returns no thread still writes to the old stream, and
-// the caller may close it. A static ticket lock that yields: a mutex would be
-// allocated once and never freed, which every dino_test leak check would
-// report in a program that logs, and a plain spinlock lets threads that log
-// without pause starve the others. Tickets are served in order.
-static atomic_uint next_ticket;
-static atomic_uint now_serving;
+// the caller may close it. A blocking lock, as a write can block for long (a
+// paused pipe reader, a slow callback), and a statically initialized one, so
+// nothing is allocated for every dino_test leak check to report.
+#ifdef _WIN32
+static SRWLOCK lock = SRWLOCK_INIT;
 
 static void take_lock(void)
 {
-    unsigned ticket = atomic_fetch_add_explicit(&next_ticket, 1, memory_order_relaxed);
-    while (atomic_load_explicit(&now_serving, memory_order_acquire) != ticket)
-        dino__thread_yield();
+    AcquireSRWLockExclusive(&lock);
 }
 
 static void drop_lock(void)
 {
-    atomic_fetch_add_explicit(&now_serving, 1, memory_order_release);
+    ReleaseSRWLockExclusive(&lock);
 }
+#else
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void take_lock(void)
+{
+    pthread_mutex_lock(&lock);
+}
+
+static void drop_lock(void)
+{
+    pthread_mutex_unlock(&lock);
+}
+#endif
 
 static const char *const level_names[]   = { "trace", "debug", "info", "warn", "error", "off" };
 static const char        level_letters[] = "TDIWE";
