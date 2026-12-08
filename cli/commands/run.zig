@@ -11,7 +11,7 @@ pub const usage =
     \\
     \\Build the project for one target, then run its executable. Binaries for
     \\other architectures run under qemu user-mode emulation; Windows binaries
-    \\run under wine on Linux. Exits with the program's exit code.
+    \\run under wine on Linux and macOS. Exits with the program's exit code.
     \\
     \\Without a CMakeLists.txt, a C or C++ file is a program of its own:
     \\`dino run day01.c < input.txt` builds and runs just that file, and in a

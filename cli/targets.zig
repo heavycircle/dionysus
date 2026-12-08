@@ -152,7 +152,7 @@ pub fn requireRunner(ctx: *Ctx, t: Target, what: []const u8) Ctx.Error!?[]const 
         .qemu => |name| emulator(ctx, t) orelse
             ctx.fail("{s} is needed to run {s} {s}; install qemu-user (or use the dino Docker image)", .{ name, t.name, what }),
         .wine => emulator(ctx, t) orelse
-            ctx.fail("wine is needed to run {s} {s} on Linux; install wine (or use the dino Docker image)", .{ t.name, what }),
+            ctx.fail("wine is needed to run {s} {s}; install wine (or use the dino Docker image)", .{ t.name, what }),
         .unsupported => ctx.fail("{s} {s} cannot be run on this host", .{ t.name, what }),
     };
 }
