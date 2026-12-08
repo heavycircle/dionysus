@@ -16,6 +16,10 @@
 // Windows name may start with '=' ("=C:=C:\\dir").
 static size_t name_len(const char *entry)
 {
+    // An empty entry can only come from the inherited environment, which
+    // isn't checked as opts->env is.
+    if (!*entry)
+        return 0;
     const char *eq = strchr(entry + 1, '=');
     return eq ? (size_t)(eq - entry) : strlen(entry);
 }
@@ -144,7 +148,8 @@ static int collect(void *arg)
         if (c->len + (size_t)n + 1 > c->cap)
         {
             size_t cap = (c->len + (size_t)n + 1) * 2;
-            if (c->max && cap > c->max + 1)
+            // Not max + 1, which wraps for a max_output of SIZE_MAX.
+            if (c->max && cap - 1 > c->max)
                 cap = c->max + 1;
             char *data = realloc(c->data, cap);
             if (!data)
