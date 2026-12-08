@@ -689,6 +689,20 @@ UTEST(network, send_to_a_closed_peer_fails_without_killing_the_process)
     close_pair(&p);
 }
 
+#ifndef _WIN32
+// A socket the SDK didn't make: on macOS only the SDK's own sockets had
+// SO_NOSIGPIPE, so this send raised SIGPIPE and ended the process (#346).
+UTEST(network, send_on_a_foreign_socket_to_a_closed_peer)
+{
+    int sv[2];
+    ASSERT_EQ(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv));
+    close(sv[1]);
+    EXPECT_EQ(-1, dino_socket_send((dino_socket_t)sv[0], "data", 4, 0));
+    EXPECT_EQ(DINO_EPIPE, dino_error());
+    close(sv[0]);
+}
+#endif
+
 static int inheritable(dino_socket_t s)
 {
 #ifdef _WIN32
