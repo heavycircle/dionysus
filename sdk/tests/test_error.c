@@ -5,6 +5,7 @@
 #include <windows.h>
 #endif
 
+#include <errno.h>
 #include <poll.h>
 #include <string.h>
 #include <utest.h>
@@ -16,6 +17,7 @@
 #include <dino/core/pipe.h>
 #include <dino/core/process.h>
 
+#include "../src/core/error_internal.h"
 #include "../src/core/mutex_internal.h"
 #include "../src/core/thread_internal.h"
 #include "net_helpers.h"
@@ -256,6 +258,15 @@ UTEST(error, processes)
     EXPECT_EQ(-1, dino_process_wait(DINO_INVALID_PROCESS, NULL));
     EXPECT_EQ(DINO_EINVAL, dino_error());
 }
+
+#ifndef _WIN32
+// Darwin's ENOTSUP isn't its EOPNOTSUPP, and macOS returns it (#346).
+UTEST(error, not_supported)
+{
+    EXPECT_EQ(DINO_ENOTSUP, dino__error_from_code(ENOTSUP));
+    EXPECT_EQ(DINO_ENOTSUP, dino__error_from_code(EOPNOTSUPP));
+}
+#endif
 
 static int join_invalid(void *arg)
 {
