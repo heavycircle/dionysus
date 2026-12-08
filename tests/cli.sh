@@ -1106,9 +1106,11 @@ C
 # An SDK option set after project() is too late, and the configure says so.
 case_late_sdk_option_warns() {
     project late_option
-    echo 'set(DINO_NO_LEAK_CHECK ON)' >>CMakeLists.txt
+    printf 'set(DINO_NO_LEAK_CHECK ON)\nset(DINO_NO_MKDIR_SHIM ON)\n' >>CMakeLists.txt
     dino build -v >out 2>&1 || { cat out; return 1; }
     grep -q 'DINO_NO_LEAK_CHECK is ON here, but the SDK read it as OFF' out || { cat out; return 1; }
+    grep -q 'DINO_NO_MKDIR_SHIM is ON here, but the SDK read it as OFF' out || { cat out; return 1; }
+    sed -i '$d' CMakeLists.txt
     sed -i '$d' CMakeLists.txt
     sed -i 's/^project(/set(DINO_NO_LEAK_CHECK ON)\nproject(/' CMakeLists.txt
     rm -rf build
