@@ -54,7 +54,8 @@ __typeof__(pipe2) pipe2 __attribute__((deprecated(
 
 // Declared on Windows and, elsewhere, only in the default (non-strict) language
 // mode or with _GNU_SOURCE: when unsure, no warning rather than a build error.
-#if (defined(_WIN32) || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)) \
+// Darwin declares it by its own level, with no feature macro defined.
+#if (defined(_WIN32) || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE) || defined(__APPLE__)) \
     && (!defined(__APPLE__) || __DARWIN_C_LEVEL >= __DARWIN_C_FULL)
 __typeof__(usleep) usleep __attribute__((deprecated(
     "usleep() rounds down to whole milliseconds on Windows and is missing in strict POSIX modes; use dino_sleep_us() from <dino/core/time.h>")));

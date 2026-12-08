@@ -7,6 +7,9 @@
 #ifdef __linux__
 #include <sys/epoll.h>
 #endif
+#ifdef __APPLE__
+#include <sys/event.h>
+#endif
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -53,17 +56,17 @@ void raw_posix(char **argv, char **envp)
     posix_spawnp(&pid, "sh", NULL, NULL, argv, envp);     // expected-warning {{posix_spawnp() is POSIX-only}}
     waitpid(pid, NULL, 0);                 // expected-warning {{waitpid() is POSIX-only}}
     wait(NULL);                            // expected-warning {{use dino_process_wait()}}
-#if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE)
+#if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE) || defined(__APPLE__)
     siginfo_t info;
     waitid(P_PID, (id_t)pid, &info, WEXITED); // expected-warning {{waitid() is POSIX-only}}
     kill(pid, SIGTERM);                    // expected-warning {{use dino_process_kill()}}
     setenv("X", "1", 1);
     unsetenv("X");
 #endif
-#if defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE)
+#if (defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE) || defined(__APPLE__)) && (!defined(__APPLE__) || __DARWIN_C_LEVEL >= __DARWIN_C_FULL)
     wait4(pid, NULL, 0, NULL);             // expected-warning {{wait4() is POSIX-only}}
 #endif
-#if defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE)
+#if (defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE) || defined(__APPLE__)) && (!defined(__APPLE__) || __DARWIN_C_LEVEL >= __DARWIN_C_FULL)
     static char env_entry[] = "X=1";
     putenv(env_entry);                     // expected-warning {{putenv() keeps the caller's string}}
 #endif
@@ -91,7 +94,7 @@ void raw_posix(char **argv, char **envp)
     poll(&pfd, 1, 0);
     FD_ZERO(&set);
     select(1, &set, NULL, NULL, NULL);
-#if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE)
+#if defined(_POSIX_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE) || defined(_DEFAULT_SOURCE) || defined(__APPLE__)
     pselect(1, &set, NULL, NULL, NULL, NULL); // expected-warning {{pselect() doesn't exist on Windows}}
 #endif
 #if defined(_GNU_SOURCE) && defined(__linux__)
@@ -127,6 +130,13 @@ void raw_posix(char **argv, char **envp)
     cnd_destroy(&cnd);                     // expected-warning {{use pthread_cond_destroy()}}
     mtx_destroy(&mtx);                     // expected-warning {{use pthread_mutex_destroy()}}
     call_once(&flag, init_once);           // expected-warning {{use pthread_once()}}
+#endif
+#ifdef __APPLE__
+    int kq = kqueue();                     // expected-warning {{use dino_event_loop_create()}}
+    struct kevent kev;
+    kevent(kq, NULL, 0, &kev, 1, NULL);    // expected-warning {{kevent() is BSD and macOS only}}
+    struct kevent64_s kev64;
+    kevent64(kq, NULL, 0, &kev64, 1, 0, NULL); // expected-warning {{kevent64() is macOS-only}}
 #endif
 
 #ifdef CLOCK_REALTIME
