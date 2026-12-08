@@ -26,32 +26,51 @@ static void               *callback_userdata;
 
 // Held while a line is written and while the output is switched, so once
 // dino_log_set_output returns no thread still writes to the old stream, and
-// the caller may close it. A blocking lock, as a write can block for long (a
-// paused pipe reader, a slow callback), and a statically initialized one, so
-// nothing is allocated for every dino_test leak check to report.
+// the caller may close it. Served in ticket order, so threads that log without
+// pause can't starve the others (an unfair mutex lets them), and waiters sleep,
+// as a write can block for long (a paused pipe reader, a slow callback).
+// Statically initialized, so nothing is allocated for every dino_test leak
+// check to report.
+static unsigned next_ticket, now_serving;
 #ifdef _WIN32
-static SRWLOCK lock = SRWLOCK_INIT;
+static SRWLOCK            guard = SRWLOCK_INIT;
+static CONDITION_VARIABLE turn  = CONDITION_VARIABLE_INIT;
 
 static void take_lock(void)
 {
-    AcquireSRWLockExclusive(&lock);
+    AcquireSRWLockExclusive(&guard);
+    unsigned ticket = next_ticket++;
+    while (now_serving != ticket)
+        SleepConditionVariableSRW(&turn, &guard, INFINITE, 0);
+    ReleaseSRWLockExclusive(&guard);
 }
 
 static void drop_lock(void)
 {
-    ReleaseSRWLockExclusive(&lock);
+    AcquireSRWLockExclusive(&guard);
+    now_serving++;
+    ReleaseSRWLockExclusive(&guard);
+    WakeAllConditionVariable(&turn);
 }
 #else
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t guard = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  turn  = PTHREAD_COND_INITIALIZER;
 
 static void take_lock(void)
 {
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&guard);
+    unsigned ticket = next_ticket++;
+    while (now_serving != ticket)
+        pthread_cond_wait(&turn, &guard);
+    pthread_mutex_unlock(&guard);
 }
 
 static void drop_lock(void)
 {
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_lock(&guard);
+    now_serving++;
+    pthread_mutex_unlock(&guard);
+    pthread_cond_broadcast(&turn);
 }
 #endif
 
