@@ -178,6 +178,13 @@ pub const RunOptions = struct {
     build_targets: []const []const u8 = &.{},
 };
 
+fn emptyOrMissing(ctx: *Ctx, path: []const u8) bool {
+    var dir = Io.Dir.cwd().openDir(ctx.io, path, .{ .iterate = true }) catch |e| return e == error.FileNotFound;
+    defer dir.close(ctx.io);
+    var it = dir.iterate();
+    return (it.next(ctx.io) catch return false) == null;
+}
+
 pub fn configure(ctx: *Ctx, cfg: Config, opts: RunOptions) Ctx.Error!bool {
     const cwd = Io.Dir.cwd();
     const stamp_path = ctx.join(&.{ cfg.build_dir, stamp_file });
@@ -185,6 +192,15 @@ pub fn configure(ctx: *Ctx, cfg: Config, opts: RunOptions) Ctx.Error!bool {
     // Its settings are someone's; dino doesn't delete them.
     if (ctx.exists(cache_path) and !ctx.exists(stamp_path)) {
         return ctx.fail("{s} was configured without dino; remove it, or configure it in another directory", .{cfg.build_dir});
+    }
+    // The stamp is what lets `dino clean` delete the directory, so only one
+    // dino makes, or finds empty, gets it, and before anything else is in it.
+    if (!ctx.exists(stamp_path)) {
+        if (!emptyOrMissing(ctx, cfg.build_dir))
+            return ctx.fail("{s} has files dino didn't put there; remove it, or move them elsewhere", .{cfg.build_dir});
+        cwd.createDirPath(ctx.io, cfg.build_dir) catch |e| return ctx.fail("creating {s}: {t}", .{ cfg.build_dir, e });
+        cwd.writeFile(ctx.io, .{ .sub_path = stamp_path, .data = "" }) catch |e|
+            return ctx.fail("writing {s}: {t}", .{ stamp_path, e });
     }
     // An empty query file asks CMake to describe its targets, which is how
     // `dino run` finds executables without the project naming them for us.
