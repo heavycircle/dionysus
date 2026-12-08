@@ -17,6 +17,7 @@
 #endif
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <sys/wait.h>
 #endif
 
 #include <dino/core/error.h>
@@ -805,6 +806,58 @@ UTEST(process, kill_tree_ends_what_the_child_started)
     EXPECT_EQ(DINO_EXIT_KILLED, status.code);
     EXPECT_EQ(9, status.signal);
 }
+
+#ifndef _WIN32
+// The leader has exited, unreaped, while what it started still runs: macOS
+// can no longer look up the zombie's group, Linux can (#346).
+UTEST(process, kill_tree_after_the_leader_exits)
+{
+    const char *const         argv[] = SHELL("sleep 60 & echo ready; exit 0");
+    dino_process_spawn_opts_t opts   = { 0 };
+    opts.new_group                   = 1;
+    opts.stdin_mode                  = DINO_STDIO_NULL;
+    opts.stdout_mode                 = DINO_STDIO_PIPE;
+    dino_process_t       p;
+    dino_process_pipes_t pipes;
+    ASSERT_EQ(0, dino_process_spawn(&p, argv, &opts, &pipes));
+    char line[64];
+    read_line(pipes.out, line, sizeof(line));
+    EXPECT_STREQ("ready", line);
+    siginfo_t info;
+    ASSERT_EQ(0, waitid(P_PID, (id_t)dino_process_id(p), &info, WEXITED | WNOWAIT));
+
+    EXPECT_EQ(0, dino_process_kill_tree(p));
+    // The sleep holds the stdout pipe: its end of file means it's gone.
+    char rest[64];
+    EXPECT_EQ(0, read_all(pipes.out, rest, sizeof(rest)));
+    dino_pipe_close(pipes.out);
+    dino_process_status_t status = { -1, 0 };
+    EXPECT_EQ(0, dino_process_wait(p, &status));
+    EXPECT_EQ(0, status.code);
+}
+
+// A relative program and a relative cwd: newer macOS resolves the program
+// after the chdir, macOS 15 before it (#346).
+UTEST(process, relative_program_and_relative_cwd)
+{
+    const char *dir = "dino-test-relative-cwd";
+    ASSERT_TRUE(mkdir(dir, 0755) == 0 || errno == EEXIST);
+    FILE *f = fopen("dino-test-relative-cwd/tool", "w");
+    ASSERT_TRUE(f != NULL);
+    fputs("#!/bin/sh\necho tool\n", f);
+    fclose(f);
+    ASSERT_EQ(0, chmod("dino-test-relative-cwd/tool", 0755));
+
+    const char *const         argv[] = { "./tool", NULL };
+    dino_process_spawn_opts_t opts   = { 0 };
+    opts.cwd                         = dir;
+    char out[64];
+    EXPECT_EQ(0, run(argv, &opts, out, sizeof(out)));
+    EXPECT_STREQ("tool\n", out);
+    remove("dino-test-relative-cwd/tool");
+    rmdir(dir);
+}
+#endif
 
 UTEST(process, kill_tree_needs_a_group)
 {
