@@ -38,7 +38,7 @@ install -m755 dino-<version>-aarch64-macos/dino ~/.local/bin/
 
 - **Quarantine:** dino isn't notarized by Apple, so macOS refuses to start a copy downloaded with a browser ("cannot be verified") until `xattr` removes the mark. `curl` doesn't add one.
 - **Tools:** Zig 0.17.1 from [ziglang.org](https://ziglang.org/download/), and `brew install cmake ninja`.
-- **Running other targets:** `macos-x86_64` runs on Apple silicon through Rosetta (`softwareupdate --install-rosetta --agree-to-license`), and `win64` through Homebrew's wine (`brew install --cask wine-stable`). The Linux targets only build: qemu on macOS emulates whole machines, not single programs. Run them in [the Docker image](#the-docker-image).
+- **Running other targets:** `macos-x86_64` runs on Apple silicon through Rosetta (`softwareupdate --install-rosetta --agree-to-license`), and `win64` through Homebrew's wine (`brew install --cask wine-stable`); `win32` can't run on a Mac. The Linux targets only build: qemu on macOS emulates whole machines, not single programs. Run them in [the Docker image](#the-docker-image).
 
 `dino` drives two tools that must be on your `PATH`:
 
