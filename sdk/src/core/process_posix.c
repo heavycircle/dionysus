@@ -3,10 +3,12 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef __APPLE__
@@ -255,20 +257,26 @@ int dino_process_spawn(dino_process_t *process, const char *const argv[],
     const char  *program = argv[0];
 #ifdef __APPLE__
     // macOS 15 looks for a relative path from this process's directory, not
-    // the child's (newer releases follow the chdir), so join the two.
+    // the child's, and newer releases follow the chdir: an absolute path of
+    // the two joined means the same to both.
     char *joined = NULL;
     if (opts && opts->cwd && program[0] != '/' && strchr(program, '/'))
     {
-        size_t dir = strlen(opts->cwd), len = strlen(program);
-        joined = malloc(dir + len + 2);
+        char        here[PATH_MAX];
+        const char *base = opts->cwd[0] == '/' ? "" : getcwd(here, sizeof(here));
+        if (!base)
+        {
+            rc = errno;
+            goto failed;
+        }
+        size_t size = strlen(base) + strlen(opts->cwd) + strlen(program) + 3;
+        joined      = malloc(size);
         if (!joined)
         {
             rc = ENOMEM;
             goto failed;
         }
-        memcpy(joined, opts->cwd, dir);
-        joined[dir] = '/';
-        memcpy(joined + dir + 1, program, len + 1);
+        snprintf(joined, size, "%s%s%s/%s", base, *base ? "/" : "", opts->cwd, program);
         program = joined;
     }
 #endif
@@ -333,9 +341,12 @@ int dino_process_kill(dino_process_t process)
 }
 
 // new_group made the child the leader of its own group, until it's reaped.
+// macOS's getpgid fails with ESRCH once the leader is a zombie, while the
+// rest of its group may still run.
 static int leads_group(pid_t pid)
 {
-    return getpgid(pid) == pid;
+    pid_t group = getpgid(pid);
+    return group == pid || (group < 0 && errno == ESRCH && kill(-pid, 0) == 0);
 }
 
 // ESRCH: the group's processes have all exited, which a kill of one that
