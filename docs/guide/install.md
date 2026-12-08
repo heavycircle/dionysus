@@ -31,13 +31,14 @@ The archives are named `aarch64-macos` (Apple silicon) and `x86_64-macos` (Intel
 
 ```sh
 shasum -a 256 --check --ignore-missing SHA256SUMS
+xattr -d com.apple.quarantine dino-<version>-aarch64-macos.tar.xz   # only after a browser download
 tar -xJf dino-<version>-aarch64-macos.tar.xz
 mkdir -p ~/.local/bin
 install -m755 dino-<version>-aarch64-macos/dino ~/.local/bin/
 ```
 
 - **`PATH`:** a stock Mac has no `~/.local/bin`, and it isn't on `PATH`: add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc`, or install to a directory that is.
-- **Quarantine:** dino isn't notarized by Apple. If macOS refuses to start it ("cannot be verified"), which can happen after a browser download, remove the mark with `xattr -d com.apple.quarantine ~/.local/bin/dino`. `curl` doesn't add one.
+- **Quarantine:** dino isn't notarized by Apple. A browser marks what it downloads, `tar` passes the mark on to `dino`, and macOS then stops it at once, with no dialog: the shell only prints `Killed: 9`. Removing the mark from the archive before unpacking, as above, prevents that. A download with `curl` isn't marked, and there `xattr` only says "No such xattr".
 - **Tools:** Zig 0.17.1 from [ziglang.org](https://ziglang.org/download/), and `brew install cmake ninja`.
 - **Running other targets:** `macos-x86_64` runs on Apple silicon through Rosetta (`softwareupdate --install-rosetta --agree-to-license`), and `win64` through Homebrew's wine (`brew install --cask wine-stable`). The Linux targets only build: qemu on macOS emulates whole machines, not single programs. Run them in [the Docker image](#the-docker-image).
 
