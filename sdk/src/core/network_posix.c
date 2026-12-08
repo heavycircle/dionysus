@@ -211,6 +211,12 @@ int dino_socket_send(dino_socket_t sock, const void *buf, size_t len, int flags)
     // MSG_NOSIGNAL: a closed peer fails the call with EPIPE, as on Windows,
     // instead of raising SIGPIPE, which would end the process. send() never
     // returns more than len, so the result fits in an int.
+#ifdef __APPLE__
+    // MSG_NOSIGNAL is 0 there: set SO_NOSIGPIPE here too, for a socket the SDK
+    // didn't make (socketpair, a raw socket or accept, one from launchd).
+    int on = 1;
+    (void)setsockopt((int)sock, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
     int sent;
     do
         sent = (int)send((int)sock, buf, (size_t)dino__clamp_len(len), flags | MSG_NOSIGNAL);
