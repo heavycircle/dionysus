@@ -1984,6 +1984,26 @@ case_single_file_skipped() {
     grep -q 'day.cpp would also be the program .day.' out || { cat out; return 1; }
 }
 
+# Odd file names (#350): a FIFO named like a source is refused with a message
+# (it reached `unreachable`), a leading dash doesn't become an option to
+# cmake, and a path that would break out of the generated CMakeLists.txt is
+# refused.
+case_single_file_odd_names() {
+    single single_odd
+    mkfifo pipe.c
+    dino build pipe.c >out 2>&1
+    [[ $? == 1 ]] || { cat out; return 1; }
+    grep -q 'pipe.c: not a source file in' out || { cat out; return 1; }
+    rm pipe.c
+    sum_program ./-v.c
+    [[ $(echo 2 3 | dino run ./-v.c 2>/dev/null) == 5 ]] || { dino run ./-v.c </dev/null; return 1; }
+    [[ -x build/$host/_v ]] || return 1
+    single 'single_odd]==]'
+    sum_program main.c
+    dino build >out 2>&1 && { cat out; return 1; }
+    grep -q "a line break or ']==]' in a path" out || { cat out; return 1; }
+}
+
 # C++ files are programs too, and Windows builds go to build/win64.
 case_single_file_cxx_and_windows() {
     single single_cxx
