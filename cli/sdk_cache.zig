@@ -7,7 +7,7 @@ const build_options = @import("build_options");
 const embedded = @import("sdk");
 const Ctx = @import("Ctx.zig");
 
-const marker = ".dino-sdk";
+pub const marker = ".dino-sdk";
 
 /// Absolute path of the SDK to build against.
 pub fn path(ctx: *Ctx) Ctx.Error![]const u8 {
