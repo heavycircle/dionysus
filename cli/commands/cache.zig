@@ -80,6 +80,7 @@ fn survey(ctx: *Ctx, home: []const u8) Ctx.Error![]const Item {
             if (!try old(ctx, path, now)) continue;
             items.append(ctx.arena, .{ .kind = "leftover", .label = name, .path = path, .size = size(ctx, path), .unused = true }) catch @panic("OOM");
         } else if (!std.mem.eql(u8, name, current)) {
+            if (!isSdk(ctx, path)) continue;
             items.append(ctx.arena, .{ .kind = "sdk", .label = name, .path = path, .size = size(ctx, path), .unused = true }) catch @panic("OOM");
         } else {
             // This dino's: its prebuilt sets, by zig version, are parts of their own.
@@ -109,17 +110,22 @@ fn survey(ctx: *Ctx, home: []const u8) Ctx.Error![]const Item {
     }
 
     // `dino cc`'s flags for SDK checkouts (DINO_SDK_PATH), which have no
-    // prebuilt set to sit next to. Cheap to make again, and dino can't tell
-    // which checkouts are still around: shown, and left to clean --all.
+    // prebuilt set to sit next to, by a hash of the checkout's path. Cheap to
+    // make again, and dino can't tell which checkouts are still around:
+    // shown, and left to clean --all.
     const cc_root = ctx.join(&.{ home, "cc" });
-    if (ctx.exists(cc_root)) {
-        items.append(ctx.arena, .{ .kind = "cc", .label = "dino cc flags for DINO_SDK_PATH", .path = cc_root, .size = size(ctx, cc_root), .unused = false }) catch @panic("OOM");
+    for (try list(ctx, cc_root)) |name| {
+        if (!isHash(name)) continue;
+        const path = ctx.join(&.{ cc_root, name });
+        items.append(ctx.arena, .{ .kind = "cc", .label = "dino cc flags for DINO_SDK_PATH", .path = path, .size = size(ctx, path), .unused = false }) catch @panic("OOM");
     }
 
     const files_root = ctx.join(&.{ home, "files" });
     for (try list(ctx, files_root)) |name| {
         const path = ctx.join(&.{ files_root, name });
-        const recorded = Io.Dir.cwd().readFileAlloc(ctx.io, ctx.join(&.{ path, files.folder_file }), ctx.arena, .limited(64 << 10)) catch "";
+        const folder_path = ctx.join(&.{ path, files.folder_file });
+        if (!ctx.exists(folder_path)) continue;
+        const recorded = Io.Dir.cwd().readFileAlloc(ctx.io, folder_path, ctx.arena, .limited(64 << 10)) catch "";
         const folder = std.mem.trimEnd(u8, recorded, "\r\n");
         const gone = folder.len == 0 or !ctx.exists(folder);
         items.append(ctx.arena, .{ .kind = "folder", .label = if (folder.len != 0) folder else name, .path = path, .size = size(ctx, path), .unused = gone }) catch @panic("OOM");
@@ -140,6 +146,20 @@ fn clock(ctx: *Ctx, home: []const u8) Ctx.Error!i96 {
 fn old(ctx: *Ctx, path: []const u8, now: i96) Ctx.Error!bool {
     const stat = Io.Dir.cwd().statFile(ctx.io, path, .{}) catch return false;
     return now - stat.mtime.nanoseconds >= std.time.ns_per_hour;
+}
+
+/// DINO_HOME may name a folder that holds other things too, so only what
+/// dino recognizes as its own is listed, and so removed.
+fn isSdk(ctx: *Ctx, path: []const u8) bool {
+    // Older dinos wrote no marker.
+    return ctx.exists(ctx.join(&.{ path, sdk_cache.marker })) or ctx.exists(ctx.join(&.{ path, "cmake", "toolchain.cmake" }));
+}
+
+/// The 16 hex digits `dino cc` names its directories under cc/ by.
+fn isHash(name: []const u8) bool {
+    if (name.len != 16) return false;
+    for (name) |c| if (!std.ascii.isHex(c)) return false;
+    return true;
 }
 
 fn isLeftover(name: []const u8) bool {
@@ -239,21 +259,25 @@ fn removeUnused(ctx: *Ctx, items: []const Item) Ctx.Error!u8 {
     return 0;
 }
 
-/// Only dino's own folders in it: DINO_HOME may name a folder that holds
-/// other things too.
+/// Only what dino recognizes as its own (survey), and the folders that held
+/// it once they are empty.
 fn removeAll(ctx: *Ctx, home: []const u8) Ctx.Error!u8 {
     var freed: u64 = 0;
-    for ([_][]const u8{ "sdk", "files", "cc" }) |part| {
-        const path = ctx.join(&.{ home, part });
-        if (!ctx.exists(path)) continue;
-        const s = size(ctx, path);
-        Io.Dir.cwd().deleteTree(ctx.io, path) catch |e| return ctx.fail("removing {s}: {t}", .{ path, e });
-        ctx.print("    removed  {s} ({s})\n", .{ path, build.formatSize(ctx.arena, s) });
-        freed += s;
+    for (try survey(ctx, home)) |item| {
+        Io.Dir.cwd().deleteTree(ctx.io, item.path) catch |e| return ctx.fail("removing {s}: {t}", .{ item.path, e });
+        ctx.print("    removed  {s} {s} ({s})\n", .{ item.kind, item.label, build.formatSize(ctx.arena, item.size) });
+        freed += item.size;
     }
+    for ([_][]const u8{ "sdk", "files", "cc" }) |part| Io.Dir.cwd().deleteDir(ctx.io, ctx.join(&.{ home, part })) catch {};
     Io.Dir.cwd().deleteFile(ctx.io, ctx.join(&.{ home, ".dino-cache-clock" })) catch {};
     ctx.print("freed {s}\n", .{build.formatSize(ctx.arena, freed)});
     return 0;
+}
+
+test isHash {
+    try std.testing.expect(isHash("0123456789abcdef"));
+    try std.testing.expect(!isHash("mycompiler"));
+    try std.testing.expect(!isHash("0123456789abcdeg"));
 }
 
 test isLeftover {
