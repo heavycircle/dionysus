@@ -111,15 +111,18 @@ fn unpack(ctx: *Ctx, dir: []const u8) Ctx.Error!void {
     const now = (Io.Dir.cwd().statFile(ctx.io, ctx.join(&.{ tmp, marker }), .{}) catch null);
     if (now) |stat| if (std.fs.path.dirname(dir)) |parent| removeLeftovers(ctx, parent, stat.mtime.nanoseconds, 10 * std.time.ns_per_min);
 
-    if (ctx.exists(ctx.join(&.{ dir, marker }))) return;
-    // Never delete a complete SDK: another dino may have renamed its own into
-    // place since the check above. The marker is written before the rename,
-    // so a directory without one is never that; it is left from an older dino
-    // or an interrupted cleanup, and moved aside.
-    if (ctx.exists(dir)) {
+    if (Io.Dir.rename(cwd, tmp, cwd, dir, ctx.io)) return else |_| {
+        if (ctx.exists(ctx.join(&.{ dir, marker }))) return;
+        // A directory without the marker is left from an older dino or an
+        // interrupted cleanup. Another dino may rename its complete SDK into
+        // place after the check above, so what is moved aside is checked
+        // again and put back if it has the marker: one in use is never deleted.
         const stale = ctx.sprint("{s}.stale-{x}", .{ dir, &suffix });
         Io.Dir.rename(cwd, dir, cwd, stale, ctx.io) catch {};
-        cwd.deleteTree(ctx.io, stale) catch {};
+        if (ctx.exists(ctx.join(&.{ stale, marker })))
+            Io.Dir.rename(cwd, stale, cwd, dir, ctx.io) catch {}
+        else
+            cwd.deleteTree(ctx.io, stale) catch {};
     }
     Io.Dir.rename(cwd, tmp, cwd, dir, ctx.io) catch |e| {
         if (ctx.exists(ctx.join(&.{ dir, marker }))) return;
