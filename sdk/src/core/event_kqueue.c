@@ -17,7 +17,10 @@
 
 #define BATCH      64
 #define WAKE_IDENT 1
-#define REGISTERED 0x80u
+#define REGISTERED 0x8000u
+// In the table only: the peer of a socket watched for WRITE alone has gone,
+// which only the read filter sees, so its write events carry HANGUP too.
+#define PEER_GONE DINO_EVENT_HANGUP
 
 struct dino_event_loop
 {
@@ -32,12 +35,17 @@ struct dino_event_loop
     int               proc_kq;
     dino__mutex_t     proc_lock;
     struct proc_item *procs;
-    // What each descriptor was added with (REGISTERED | events), by fd: kqueue
-    // can't say whether a descriptor is in a queue without changing it, and an
-    // add must fail for one that is.
+    // What each descriptor was added with, by fd: kqueue can't read a
+    // registration back, and a mod of one keeps flags it was added with.
     dino__mutex_t ctl_lock;
-    uint8_t      *interest;
-    int           interest_len;
+    struct reg   *regs;
+    int           regs_len;
+};
+
+struct reg
+{
+    uint16_t interest; // REGISTERED | events, and PEER_GONE once seen
+    void    *userdata;
 };
 
 struct proc_item
@@ -128,37 +136,44 @@ void dino_event_loop_destroy(dino_event_loop_t handle)
     dino__mutex_destroy(loop->proc_lock);
     dino__mutex_destroy(loop->ctl_lock);
     dino__event_timers_destroy(&loop->timers);
-    free(loop->interest);
+    free(loop->regs);
     free(loop);
 }
 
-// Every descriptor has both filters, so a mod or del finds them. Watched only
-// for WRITE, the read filter is off: the write filter's EV_EOF already reports
-// what EPOLLHUP and EPOLLERR do, and both firing would report a reset twice.
-// Watched for neither, the read filter stays on with a low-water mark no data
-// reaches, so it fires for the end of the stream alone, once per change
-// (EV_CLEAR), and only resets are reported (socket_events). With ONESHOT each
-// enabled filter fires once until the next mod.
+// The read filter is always there, so a mod, a del and present() find it.
+// Watched for READ, it reports data. Otherwise it has a low-water mark no
+// data reaches, so it fires for the end of the stream alone, once per change
+// (EV_CLEAR): for WRITE that is HANGUP, which the write filter only sets once
+// the socket's own side is shut; for neither, only resets are reported
+// (socket_events). The write filter is there for WRITE alone. With ONESHOT
+// each filter fires once until the next mod.
+static void read_filter(uint32_t events, uint32_t *fflags, intptr_t *lowat)
+{
+    *fflags = (events & DINO_EVENT_READ) ? 0 : NOTE_LOWAT;
+    *lowat  = (events & DINO_EVENT_READ) ? 0 : INT_MAX;
+}
+
+// Both filters are deleted and added again, in the same call: an EV_ADD of a
+// filter that is there changes its data and userdata but keeps the flags it
+// was first added with, EV_CLEAR and EV_DISPATCH among them.
 static int arm(int kq, int fd, uint32_t events, void *userdata)
 {
     uint16_t once = (events & DINO_EVENT_ONESHOT) ? EV_DISPATCH : 0;
-    uint16_t rd = EV_ADD | EV_ENABLE | once, wr = EV_ADD | EV_DISABLE;
-    uint32_t rd_fflags = 0;
-    intptr_t rd_lowat  = 0;
-    if (!(events & DINO_EVENT_READ))
-    {
-        rd_fflags = NOTE_LOWAT;
-        rd_lowat  = INT_MAX;
-        rd = (events & DINO_EVENT_WRITE) ? EV_ADD | EV_DISABLE : EV_ADD | EV_ENABLE | EV_CLEAR;
-    }
+    uint16_t rd   = EV_ADD | once | ((events & DINO_EVENT_READ) ? 0 : EV_CLEAR);
+    uint32_t rd_fflags;
+    intptr_t rd_lowat;
+    read_filter(events, &rd_fflags, &rd_lowat);
+    struct kevent ev[4];
+    int           n = 0;
+    EV_SET(&ev[n++], fd, EVFILT_READ, EV_DELETE | EV_RECEIPT, 0, 0, NULL);
+    EV_SET(&ev[n++], fd, EVFILT_WRITE, EV_DELETE | EV_RECEIPT, 0, 0, NULL);
+    EV_SET(&ev[n++], fd, EVFILT_READ, rd | EV_RECEIPT, rd_fflags, rd_lowat, userdata);
     if (events & DINO_EVENT_WRITE)
-        wr = EV_ADD | EV_ENABLE | once;
-    struct kevent ev[2];
-    EV_SET(&ev[0], fd, EVFILT_READ, rd | EV_RECEIPT, rd_fflags, rd_lowat, userdata);
-    EV_SET(&ev[1], fd, EVFILT_WRITE, wr | EV_RECEIPT, 0, 0, userdata);
-    if (kevent(kq, ev, 2, ev, 2, NULL) < 0)
+        EV_SET(&ev[n++], fd, EVFILT_WRITE, EV_ADD | once | EV_RECEIPT, 0, 0, userdata);
+    if (kevent(kq, ev, n, ev, n, NULL) < 0)
         return -1;
-    for (int i = 0; i < 2; i++)
+    // The deletes fail for a filter that wasn't there.
+    for (int i = 2; i < n; i++)
         if ((ev[i].flags & EV_ERROR) && ev[i].data != 0)
         {
             errno = (int)ev[i].data;
@@ -167,42 +182,43 @@ static int arm(int kq, int fd, uint32_t events, void *userdata)
     return 0;
 }
 
-static int interest_set(struct dino_event_loop *loop, int fd, uint8_t value)
+static int reg_set(struct dino_event_loop *loop, int fd, uint16_t interest, void *userdata)
 {
-    if (fd >= loop->interest_len)
+    if (fd >= loop->regs_len)
     {
-        int      len  = fd < 64 ? 64 : fd * 2;
-        uint8_t *grow = realloc(loop->interest, (size_t)len);
+        int         len  = fd < 64 ? 64 : fd * 2;
+        struct reg *grow = realloc(loop->regs, (size_t)len * sizeof(*grow));
         if (!grow)
             return -1;
-        memset(grow + loop->interest_len, 0, (size_t)(len - loop->interest_len));
-        loop->interest     = grow;
-        loop->interest_len = len;
+        memset(grow + loop->regs_len, 0, (size_t)(len - loop->regs_len) * sizeof(*grow));
+        loop->regs     = grow;
+        loop->regs_len = len;
     }
-    loop->interest[fd] = value;
+    loop->regs[fd] = (struct reg) { interest, userdata };
     return 0;
 }
 
-static uint8_t interest_get(struct dino_event_loop *loop, int fd)
+static uint16_t interest_get(struct dino_event_loop *loop, int fd)
 {
-    return fd < loop->interest_len ? loop->interest[fd] : 0;
+    return fd < loop->regs_len ? loop->regs[fd].interest : 0;
 }
 
-// Whether fd is in kq. Disabling its read filter is the only way to ask; one
-// that was there is put back as it was added. A descriptor closed while in a
-// loop is gone from kq but still in the table, and is forgotten here.
-static int present(struct dino_event_loop *loop, int kq, int fd, void **userdata)
+// Whether fd is in kq: a change of its read filter to what it already is
+// fails if it isn't, and otherwise changes nothing. A descriptor closed while
+// in a loop is gone from kq but still in the table, and is forgotten here.
+static int present(struct dino_event_loop *loop, int kq, int fd)
 {
-    uint8_t was = interest_get(loop, fd);
+    uint16_t was = interest_get(loop, fd);
     if (!was)
         return 0;
-    if (change(kq, (uintptr_t)fd, EVFILT_READ, EV_DISABLE, 0, 0, NULL) != 0)
+    uint32_t fflags;
+    intptr_t lowat;
+    read_filter(was, &fflags, &lowat);
+    if (change(kq, (uintptr_t)fd, EVFILT_READ, 0, fflags, lowat, loop->regs[fd].userdata) != 0)
     {
-        loop->interest[fd] = 0;
+        loop->regs[fd].interest = 0;
         return 0;
     }
-    if (userdata)
-        (void)arm(kq, fd, was & ~REGISTERED, *userdata);
     return 1;
 }
 
@@ -212,31 +228,25 @@ enum op
     MOD,
 };
 
-// The last argument of an add is only used to restore a registration that
-// turned out to be there: kqueue keeps its userdata, which arm() can't read
-// back, so the restore passes the new one and a failed add can change it.
-// shortcut: an add of something already added may replace its userdata; worth
-// fixing only if a program depends on the old one surviving the error.
+// A failed arm can leave the filters deleted (a mod) or half added, so the
+// descriptor leaves the loop either way.
 static int ctl(
     struct dino_event_loop *loop, int kq, enum op op, int fd, uint32_t events, void *userdata)
 {
     dino__mutex_lock(loop->ctl_lock);
     int rc;
-    if (op == ADD && present(loop, kq, fd, &userdata))
+    if (op == ADD && present(loop, kq, fd))
         rc = dino__fail(DINO_EEXIST);
-    else if (op == MOD && !present(loop, kq, fd, NULL))
+    else if (op == MOD && !present(loop, kq, fd))
         rc = dino__fail(DINO_ENOENT);
-    else if (interest_set(loop, fd, (uint8_t)(REGISTERED | events)) != 0)
+    else if (reg_set(loop, fd, (uint16_t)(REGISTERED | events), userdata) != 0)
         rc = dino__fail(DINO_ENOMEM);
     else if (arm(kq, fd, events, userdata) != 0)
     {
         rc = dino__fail_os();
-        if (op == ADD)
-        {
-            (void)change(kq, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
-            (void)change(kq, (uintptr_t)fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
-            loop->interest[fd] = 0;
-        }
+        (void)change(kq, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+        (void)change(kq, (uintptr_t)fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+        loop->regs[fd].interest = 0;
     }
     else
         rc = 0;
@@ -250,8 +260,8 @@ static int ctl_del(struct dino_event_loop *loop, int kq, int fd)
     int rd = change(kq, (uintptr_t)fd, EVFILT_READ, EV_DELETE, 0, 0, NULL);
     int er = errno;
     (void)change(kq, (uintptr_t)fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
-    if (fd < loop->interest_len)
-        loop->interest[fd] = 0;
+    if (fd < loop->regs_len)
+        loop->regs[fd].interest = 0;
     dino__mutex_unlock(loop->ctl_lock);
     errno = er;
     return rd == 0 ? 0 : dino__fail_os();
@@ -321,28 +331,29 @@ static uint32_t pipe_events(const struct kevent *ev)
     return DINO_EVENT_READ | ((ev->flags & EV_EOF) && ev->data == 0 ? DINO_EVENT_HANGUP : 0);
 }
 
-// 0 when the event is one the caller didn't ask for: the end of the stream of
-// a socket watched for neither READ nor WRITE.
+// 0 when the event is one the caller didn't ask for: the read filter of a
+// socket not watched for READ fires at the end of the stream (see arm), and
+// for data too, as the kernel caps the low-water mark at the buffer's size and
+// a listener ignores it.
 static uint32_t socket_events(struct dino_event_loop *loop, const struct kevent *ev)
 {
     int eof = (ev->flags & EV_EOF) != 0;
     // On EV_EOF, fflags holds the socket's pending error, if any.
     int      error  = eof && ev->fflags != 0;
     uint32_t events = (eof ? DINO_EVENT_HANGUP : 0) | (error ? DINO_EVENT_ERROR : 0);
-    if (ev->filter == EVFILT_WRITE)
-        return events | DINO_EVENT_WRITE;
-    if (!eof)
-        return DINO_EVENT_READ;
-    // The read filter also fires at the end of the stream when nothing was
-    // asked for (see arm), so only the table can say whether to report READ.
+    int      fd     = (int)ev->ident;
     dino__mutex_lock(loop->ctl_lock);
-    uint8_t asked = interest_get(loop, (int)ev->ident);
+    uint16_t asked = interest_get(loop, fd);
+    if (ev->filter == EVFILT_READ && eof && (asked & DINO_EVENT_WRITE))
+        loop->regs[fd].interest |= PEER_GONE;
     dino__mutex_unlock(loop->ctl_lock);
+    if (ev->filter == EVFILT_WRITE)
+        return events | DINO_EVENT_WRITE | (asked & PEER_GONE);
     if (asked & DINO_EVENT_READ)
-        events |= DINO_EVENT_READ;
-    else if (!error)
-        events = 0;
-    return events;
+        return events | DINO_EVENT_READ;
+    if (!eof)
+        return 0;
+    return (asked & DINO_EVENT_WRITE) || error ? events : 0;
 }
 
 static int collect_pipes(struct dino_event_loop *loop, dino_event_t *out, int max)
@@ -471,7 +482,11 @@ int dino_event_wait(dino_event_loop_t handle, dino_event_t *out, int max, int ti
                 return n > 0 ? n : dino__fail_os();
         }
 
-        int procs_ready = 0, pipes_ready = 0;
+        // A socket's two filters are merged into one item, as epoll and
+        // Windows report them: a handler that frees on the first must not
+        // meet a second.
+        int       procs_ready = 0, pipes_ready = 0, start = n;
+        uintptr_t idents[BATCH];
         for (int i = 0; i < got; i++)
         {
             if (evs[i].udata == &loop->proc_kq)
@@ -489,15 +504,27 @@ int dino_event_wait(dino_event_loop_t handle, dino_event_t *out, int max, int ti
                 // EV_CLEAR: every wake so far becomes this one.
                 if (atomic_exchange(&loop->user_wake, 0))
                 {
-                    out[n].events   = DINO_EVENT_WAKE;
-                    out[n].userdata = NULL;
+                    out[n].events     = DINO_EVENT_WAKE;
+                    out[n].userdata   = NULL;
+                    idents[n - start] = UINTPTR_MAX;
                     n++;
                 }
                 continue;
             }
-            out[n].events   = socket_events(loop, &evs[i]);
-            out[n].userdata = evs[i].udata;
-            n += out[n].events != 0;
+            uint32_t events = socket_events(loop, &evs[i]);
+            if (!events)
+                continue;
+            int j = start;
+            while (j < n && idents[j - start] != evs[i].ident)
+                j++;
+            if (j == n)
+            {
+                out[n].events     = 0;
+                out[n].userdata   = evs[i].udata;
+                idents[n - start] = evs[i].ident;
+                n++;
+            }
+            out[j].events |= events;
         }
         if (procs_ready && n < max)
             n += collect_exits(loop, out + n, max - n);
