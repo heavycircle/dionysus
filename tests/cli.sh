@@ -1044,7 +1044,16 @@ CMAKE
     mkdir -p lib && printf 'int lto_lib(void) { return 1; }\n' >lib/lib.c
     dino build -v >out 2>&1 || { cat out; return 1; }
     grep -q -- '-- ipo: YES' out || { grep -- '-- ipo:' out; return 1; }
-    grep -q -- '-flto' out
+    grep -q -- '-flto' out || { echo "no -flto"; return 1; }
+    # Where zig can't link LTO, the build goes on without it and says so.
+    local t
+    for t in win32 win64 mips mipsel macos-arm64; do
+        dino build -v "$t" >out 2>&1 || { cat out; return 1; }
+        grep -q "LTO can't link" out || { echo "$t: no warning"; return 1; }
+        # The project's own compile lines: check_ipo_supported's output above
+        # holds its test project's, which keep CMake's flags.
+        ! grep 'CMakeFiles/lto\.dir/' out | grep -q -- '-flto' || { echo "$t: -flto"; return 1; }
+    done
 }
 
 # A .rc file builds for Windows targets with zig's resource compiler, without a
