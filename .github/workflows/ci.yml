@@ -148,8 +148,10 @@ jobs:
           tags: dionysus:ci
           # One cache per architecture, and one job writes each: several
           # writing the same layers race each other and fill the Actions cache.
+          # Only main writes: a tag's or a branch's cache only it can read, and
+          # it pushes main's out of the repository's space.
           cache-from: ${{ matrix.os == 'ubuntu-24.04-arm' && 'type=gha,scope=arm64' || 'type=gha' }}
-          cache-to: ${{ matrix.os == 'ubuntu-24.04-arm' && 'type=gha,scope=arm64,mode=max' || matrix.target == 'x86_64' && 'type=gha,mode=max' || '' }}
+          cache-to: ${{ github.ref == 'refs/heads/main' && inputs.ref == '' && (matrix.os == 'ubuntu-24.04-arm' && 'type=gha,scope=arm64,mode=max' || matrix.target == 'x86_64' && 'type=gha,mode=max') || '' }}
 
       - name: Build and run every example
         run: |
@@ -233,7 +235,7 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/zig-cache:/zig-cache" \
               -e ZIG_GLOBAL_CACHE_DIR=/zig-cache dionysus:ci /repo/tests/cli.sh
 
-      - if: ${{ !cancelled() && (github.event_name == 'push' || steps.zig-cache.outputs.cache-matched-key == '') }}
+      - if: ${{ !cancelled() && ((github.ref == 'refs/heads/main' && inputs.ref == '') || steps.zig-cache.outputs.cache-matched-key == '') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/zig-cache
@@ -427,7 +429,7 @@ jobs:
         if: matrix.all && matrix.target == 'macos-arm64'
         run: tests/cli.sh
 
-      - if: ${{ !cancelled() && (github.event_name == 'push' || steps.zig-cache.outputs.cache-matched-key == '') }}
+      - if: ${{ !cancelled() && ((github.ref == 'refs/heads/main' && inputs.ref == '') || steps.zig-cache.outputs.cache-matched-key == '') }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/zig-cache

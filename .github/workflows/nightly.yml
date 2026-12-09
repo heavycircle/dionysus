@@ -145,19 +145,20 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  nightly:
-    needs: [check, image]
-    if: needs.check.outputs.skip != 'true' && needs.image.result == 'success'
+  # Without the write token, as release.yml builds: the tests, the build and
+  # git-cliff (downloaded at run time) can't publish anything. The archives are
+  # uploaded before git-cliff runs, so it can't change them.
+  build:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: write
-      packages: write
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.check.outputs.sha }}
-          # `git describe` (the version) and git-cliff need history and tags.
+          # git-cliff needs history and tags.
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-zig
@@ -169,6 +170,13 @@ jobs:
           zig build test
           DINO_DIST_LABEL=nightly scripts/dist.sh "$VERSION" dist
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Generate release notes
         uses: orhun/git-cliff-action@a9a95522b26fe6403f7bb24031f21fb573d0f5ff # v4.9.1
         with:
@@ -178,6 +186,36 @@ jobs:
           args: --unreleased --strip header
         env:
           OUTPUT: ${{ runner.temp }}/changes.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: changes
+          path: ${{ runner.temp }}/changes.md
+          if-no-files-found: error
+          retention-days: 1
+
+  nightly:
+    needs: [check, image, build]
+    if: needs.check.outputs.skip != 'true' && needs.image.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      # For the nightly tag only: nothing from the checkout runs.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: changes
+          path: ${{ runner.temp }}
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
