@@ -204,11 +204,11 @@ dino build --all
 ```sh
 dino cache              # where it is, and the size of each part
 dino cache clean        # remove what nothing uses any more
-dino cache clean --all  # empty it
+dino cache clean --all  # remove everything of dino's
 ```
 
 - **`dino cache clean`** removes the SDKs of other dino versions, the shared copies built with other zig versions, the projects of single-file folders that no longer exist, and what interrupted commands left behind (once it's an hour old, so another dino still at work keeps its own). What this dino uses stays, so nothing has to be rebuilt.
-- **`dino cache clean --all`** removes the SDKs and the generated projects; the next command unpacks the SDK again, and each folder's next build configures it again. Only dino's own folders in `$DINO_HOME` are removed, never other files there.
+- **`dino cache clean --all`** removes the SDKs, the shared copies, `dino cc`'s flags and the generated projects; the next command unpacks the SDK again, and each folder's next build configures it again. It removes only what dino recognizes as its own, never other files in `$DINO_HOME`, and keeps what an interrupted command left in the last hour, which may be another dino's, still at work.
 - **`dino doctor`** shows the cache's size.
 
 ## Without dino

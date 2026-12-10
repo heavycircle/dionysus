@@ -43,6 +43,14 @@ Run `dino` in the project directory, or pass `-C <dir>`. For a program of one fi
 
 A project's folders are part of it, even those without a `CMakeLists.txt`, so a file there isn't built on its own. Run `dino build` in the project, or keep single files in a folder outside any project.
 
+**`build/x86_64 has files dino didn't put there; remove it, or move them elsewhere`**
+
+dino builds each target in `build/<target>/` and marks the directories it makes, so `dino clean` deletes only those. A directory with that name that dino didn't make, and that isn't empty, is never taken over. Move its files elsewhere, or remove it.
+
+**`build/x86_64 was configured without dino; remove it, or configure it in another directory`**
+
+The directory holds a CMake build made by running `cmake` directly. dino doesn't reuse or delete it: remove it yourself, or keep your own CMake builds outside `build/`.
+
 **``unknown target 'x' (see `dino targets`)``**
 
 Use a name from `dino targets` (`x86_64`, `arm64`, `win64`, `macos-arm64` and the others it lists, in any case, or `aarch64`, `amd64`, `i686`) or a

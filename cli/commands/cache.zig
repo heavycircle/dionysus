@@ -20,8 +20,10 @@ pub const usage =
     \\                            versions' SDKs, other zig versions' prebuilt SDKs,
     \\                            projects of folders that are gone, and what
     \\                            interrupted commands left behind
-    \\    dino cache clean --all  Empty it; the next command unpacks the SDK again,
-    \\                            and the next `dino cc` sets up its flags again
+    \\    dino cache clean --all  Remove everything of dino's, but what another
+    \\                            dino may be using; the next command unpacks the
+    \\                            SDK again, and the next `dino cc` sets up its
+    \\                            flags again
     \\
     \\Options:
     \\    -h, --help          Show this message
