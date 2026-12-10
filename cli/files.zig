@@ -50,6 +50,8 @@ pub fn fileList(ctx: *Ctx, programs: []const Program) []const u8 {
 /// A source file that can't be a program, and why.
 pub const Skipped = struct { file: []const u8, reason: []const u8 };
 
+pub const Found = union(enum) { program: Program, skipped: Skipped };
+
 pub const Folder = struct {
     /// As the user named it: build/ and compile_commands.json go here.
     dir: []const u8,
@@ -59,9 +61,13 @@ pub const Folder = struct {
     /// The generated project in dino's cache (writeProject).
     project: []const u8 = "",
 
-    pub fn find(f: Folder, file: []const u8) ?Program {
-        for (f.programs) |p| {
-            if (sameName(p.file, file)) return p;
+    /// The program or skipped file `file` names. An exact match comes first:
+    /// a case-sensitive folder on macOS or Windows can hold names that differ
+    /// only by case.
+    pub fn find(f: Folder, file: []const u8) ?Found {
+        for ([_]bool{ false, ignores_case }) |caseless| {
+            for (f.programs) |p| if (sameName(p.file, file, caseless)) return .{ .program = p };
+            for (f.skipped) |s| if (sameName(s.file, file, caseless)) return .{ .skipped = s };
         }
         return null;
     }
@@ -125,19 +131,18 @@ pub fn resolve(ctx: *Ctx, project: []const u8, project_given: bool, file_args: [
     const folder = try scan(ctx, dir);
     var chosen: std.ArrayList(Program) = .empty;
     next: for (file_args) |file| {
-        const base = std.fs.path.basename(file);
-        for (chosen.items) |c| {
-            if (sameName(c.file, base)) continue :next;
-        }
-        if (folder.find(base)) |p| {
-            chosen.append(ctx.arena, p) catch @panic("OOM");
-            continue;
-        }
-        for (folder.skipped) |s| {
-            if (sameName(s.file, base)) return ctx.fail("{s}: {s}", .{ file, s.reason });
-        }
         // Neither a regular file nor a link to one: a FIFO, a device.
-        return ctx.fail("{s}: not a source file in {s}", .{ file, dir });
+        const found = folder.find(std.fs.path.basename(file)) orelse
+            return ctx.fail("{s}: not a source file in {s}", .{ file, dir });
+        switch (found) {
+            .skipped => |s| return ctx.fail("{s}: {s}", .{ file, s.reason }),
+            .program => |p| {
+                for (chosen.items) |c| {
+                    if (std.mem.eql(u8, c.file, p.file)) continue :next;
+                }
+                chosen.append(ctx.arena, p) catch @panic("OOM");
+            },
+        }
     }
     return .{ .folder = try writeProject(ctx, folder), .chosen = chosen.items };
 }
@@ -174,13 +179,15 @@ pub fn shown(ctx: *Ctx, folder: Folder, file: []const u8) []const u8 {
     return ctx.join(&.{ folder.dir, file });
 }
 
-/// A file name as the file system matches it: macOS and Windows ignore case
-/// by default, so `Day01.c` names `day01.c` there.
-fn sameName(a: []const u8, b: []const u8) bool {
-    return switch (builtin.os.tag) {
-        .macos, .windows => std.ascii.eqlIgnoreCase(a, b),
-        else => std.mem.eql(u8, a, b),
-    };
+/// macOS and Windows ignore case by default, so `Day01.c` names `day01.c`
+/// there.
+const ignores_case = switch (builtin.os.tag) {
+    .macos, .windows => true,
+    else => false,
+};
+
+fn sameName(a: []const u8, b: []const u8, caseless: bool) bool {
+    return if (caseless) std.ascii.eqlIgnoreCase(a, b) else std.mem.eql(u8, a, b);
 }
 
 /// The folder's source files, sorted, as programs.
@@ -334,6 +341,15 @@ pub fn projectText(ctx: *Ctx, folder: Folder) []const u8 {
         text.appendSlice(ctx.arena, line) catch @panic("OOM");
     }
     return text.items;
+}
+
+test "find prefers the exact name" {
+    const day = Program{ .name = "Day01", .file = "Day01.c", .is_test = false, .cxx = false };
+    const lower = Program{ .name = "day01", .file = "day01.c", .is_test = false, .cxx = false };
+    const folder = Folder{ .dir = ".", .abs = "/f", .programs = &.{ day, lower }, .skipped = &.{} };
+    try std.testing.expectEqualStrings("day01.c", folder.find("day01.c").?.program.file);
+    try std.testing.expectEqualStrings("Day01.c", folder.find("Day01.c").?.program.file);
+    try std.testing.expectEqual(ignores_case, folder.find("DAY01.c") != null);
 }
 
 test targetName {
