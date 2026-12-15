@@ -5,6 +5,7 @@ const Args = @import("../Args.zig");
 const cmake = @import("../cmake.zig");
 const targets = @import("../targets.zig");
 const build = @import("build.zig");
+const compdb = @import("../compdb.zig");
 
 pub const usage =
     \\Usage: dino clean [targets...] [-C <dir>]
@@ -41,7 +42,8 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
 
     // As every other command prints it: `build`, not `./build`.
     const build_root = std.fs.path.dirname(build.buildDir(ctx, project, targets.memcheck)).?;
-    if (names.items.len == 0) {
+    const all = names.items.len == 0;
+    if (all) {
         var dir = Io.Dir.cwd().openDir(ctx.io, build_root, .{ .iterate = true }) catch |e| switch (e) {
             error.FileNotFound => {
                 ctx.print("nothing to clean\n", .{});
@@ -71,6 +73,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         return 0;
     }
     // Only when emptied here: an empty build/ that was never dino's stays.
+    if (all) cwd.deleteFile(ctx.io, ctx.join(&.{ build_root, compdb.sdk_index_file })) catch {};
     cwd.deleteDir(ctx.io, build_root) catch {};
     return 0;
 }
