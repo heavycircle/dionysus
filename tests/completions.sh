@@ -76,6 +76,7 @@ expect bash 'clean' dino cache ''
 expect bash 'bash' dino completions b
 expect bash 'c++ cache cc clean completions' dino help c
 expect bash '--no-project --no-configure' dino init --no-
+expect bash '--library' dino init --l
 
 bad_shells=0
 for shell in fish zsh; do

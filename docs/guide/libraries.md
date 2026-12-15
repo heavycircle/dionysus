@@ -79,7 +79,24 @@ cmake ... -DCMAKE_PROJECT_INCLUDE=$SDK/cmake/Dino.cmake "-DDINO_LIBRARY_PATH=/op
 ## Writing a library
 
 A library is a directory with a `CMakeLists.txt` that defines one or more static library targets.
-It needs no manifest and no install step. A good layout:
+It needs no manifest and no install step. `dino init --library` starts one:
+
+```sh
+dino init --library acme_log
+```
+
+```
+acme_log/
+  CMakeLists.txt              dino_library(acme_log ALIAS acme_log::acme_log ...) and its tests
+  include/acme_log/acme_log.h the public header, with an example function
+  src/acme_log.c              its code
+  tests/test_acme_log.c       a first test, run by `dino test -C acme_log`
+  .gitignore, .clang-format, .clang-tidy, compile_commands.json, as in a project
+```
+
+The alias is the directory's name twice, since `init` can't tell where an organization's prefix ends; rename it, and the header folder, to suit (`acme::log`, `include/acme/log.h`). `--library` can't go with `--no-project`: a library is always a directory, because `DINO_LIBRARY_PATH` lists directories with a `CMakeLists.txt`.
+
+A good layout:
 
 ```
 acme_log/

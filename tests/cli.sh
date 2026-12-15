@@ -1235,6 +1235,38 @@ case_init_dash_c() {
     [[ -f $work/c/absolute/CMakeLists.txt && ! -e base/${work#/} ]]
 }
 
+# init --library writes a library whose test passes, free of warnings on Linux
+# and Windows, and a project links it through DINO_LIBRARY_PATH without
+# getting its test. It writes nothing beside --no-project.
+case_init_library() {
+    mkdir -p "$work/init_lib" && cd "$work/init_lib" || return 1
+    export CFLAGS='-Wall -Wextra -Werror'
+    dino init --library acme-log >out 2>&1 || { cat out; return 1; }
+    grep -q 'DINO_LIBRARY_PATH' out || { cat out; return 1; }
+    grep -q 'dino_library(acme-log ALIAS acme-log::acme-log' acme-log/CMakeLists.txt || return 1
+    grep -q 'const char \*acme_log_greeting(void);' acme-log/include/acme-log/acme-log.h || return 1
+    dino test -C acme-log >out 2>&1 || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 1$' out || { cat out; return 1; }
+    dino build win64 -C acme-log >out 2>&1 || { cat out; return 1; }
+
+    export DINO_LIBRARY_PATH=$work/init_lib/acme-log
+    project init_lib_app
+    echo 'target_link_libraries(init_lib_app PRIVATE acme-log::acme-log)' >>CMakeLists.txt
+    printf '#include <stdio.h>\n\n#include <acme-log/acme-log.h>\n\nint main(void)\n{\n    puts(acme_log_greeting());\n    return 0;\n}\n' >src/main.c
+    [[ $(dino run 2>/dev/null) == 'Hello from acme-log!' ]] || return 1
+    dino test >out 2>&1 || { cat out; return 1; }
+    grep -Eq '100% tests passed(, 0 tests failed)? out of 1$' out || { cat out; return 1; }
+
+    cd "$work/init_lib" || return 1
+    local cmd code
+    for cmd in 'init --library --no-project x' 'init --library --test x'; do
+        eval "dino $cmd" >/dev/null 2>&1
+        code=$?
+        [[ $code == 2 ]] || { echo "dino $cmd: exit $code"; return 1; }
+    done
+    [[ ! -e x && ! -e x.c ]]
+}
+
 # The SDK and the test harness build under strict ISO C, whether it's asked
 # for in CFLAGS or with CMAKE_C_STANDARD before project().
 case_strict_c() {
