@@ -71,6 +71,9 @@ jobs:
           zig-out/bin/dino init --no-configure "$RUNNER_TEMP/formatted"
           cd "$RUNNER_TEMP/formatted"
           uvx --from clang-format==14.0.6 clang-format --dry-run --Werror src/main.c tests/test_main.c
+          zig-out/bin/dino init --library --no-configure "$RUNNER_TEMP/formatted_lib"
+          cd "$RUNNER_TEMP/formatted_lib"
+          uvx --from clang-format==14.0.6 clang-format --dry-run --Werror src/*.c tests/*.c include/*/*.h
 
       - name: Version pins agree
         run: tests/pins.sh

@@ -94,6 +94,13 @@ acme_log/
   .gitignore, .clang-format, .clang-tidy, compile_commands.json, as in a project
 ```
 
+Its `.clang-format` sorts the library's own `<acme_log/...>` includes into a block of their own after `<dino/...>`, rather than among the system headers. A project that uses the library sorts them with the system headers unless its own `.clang-format` gets the same rule, before the `'^<'` one:
+
+```yaml
+- Regex: "^<acme_log/"
+  Priority: 6
+```
+
 The alias is the directory's name twice, since `init` can't tell where an organization's prefix ends; rename it, and the header folder, to suit (`acme::log`, `include/acme/log.h`). `--library` can't go with `--no-project`: a library is always a directory, because `DINO_LIBRARY_PATH` lists directories with a `CMakeLists.txt`.
 
 A good layout:
