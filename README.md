@@ -147,7 +147,7 @@ export DINO_LIBRARY_PATH=/opt/acme/acme_log:/opt/acme/acme_proto
 target_link_libraries(app PRIVATE acme::proto)
 ```
 
-[docs/guide/libraries.md](docs/guide/libraries.md) covers the layout a library needs, testing one with `dino test`, wrapping third-party code, and Docker and CI.
+`dino init --library acme_log` starts one. [docs/guide/libraries.md](docs/guide/libraries.md) covers the layout a library needs, testing one with `dino test`, wrapping third-party code, and Docker and CI.
 
 ## Documentation
 

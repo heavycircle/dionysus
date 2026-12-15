@@ -133,4 +133,5 @@ Linux targets every test also fails if it leaks memory. [Testing](testing.md) ha
 - [Single files](single-files.md): one-file programs without a project
 - [Building](building.md): targets, debug builds, running foreign binaries, passing arguments
 - [Projects](projects.md): more sources, directories, libraries and executables
+- [Organization libraries](libraries.md#writing-a-library): `dino init --library` starts a library that every project can link
 - [Editors](editors.md): clangd and clang-tidy

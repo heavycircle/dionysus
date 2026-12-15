@@ -10,6 +10,7 @@ const templates = @import("templates");
 
 pub const usage =
     \\Usage: dino init [directory] [options]
+    \\       dino init --library [directory] [options]
     \\       dino init --no-project [file] [options]
     \\
     \\Create a new dino project in <directory> (default: the current directory).
@@ -31,6 +32,13 @@ pub const usage =
     \\                           project for this machine so it exists before the
     \\                           first build
     \\
+    \\With --library, writes an organization library instead (see
+    \\docs/guide/libraries.md): CMakeLists.txt defines the static library
+    \\<name> with the alias <name>::<name>, include/<name>/<name>.h is its public
+    \\header, src/<name>.c its code and tests/test_<name>.c its first test, which
+    \\exists only when the library itself is tested. Projects link it once its
+    \\directory is listed in DINO_LIBRARY_PATH.
+    \\
     \\With --no-project, writes a single source file instead (default: main.c;
     \\.c is added to a name without an extension, and a missing folder is
     \\created), for `dino run main.c` and the rest of single-file mode (see
@@ -43,6 +51,7 @@ pub const usage =
     \\runs it. For a file that exists already, only the test is added.
     \\
     \\Options:
+    \\    --library           Write a library for DINO_LIBRARY_PATH, not a program
     \\    --no-project        Write a single source file, not a project
     \\    --test              With --no-project: also write a test for the file
     \\    --no-configure      Only write the files; don't run CMake
@@ -149,6 +158,68 @@ const placeholder_test =
     \\}}
 ;
 
+const library_cmake_template =
+    \\cmake_minimum_required(VERSION 3.20)
+    \\project({0s} C)
+    \\
+    \\dino_require_sdk(1.3)
+    \\
+    \\file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.c)
+    \\
+    \\# A static library; include/ is its public headers. Projects that list this
+    \\# directory in DINO_LIBRARY_PATH link it by the alias, e.g.
+    \\#     target_link_libraries(app PRIVATE {0s}::{0s})
+    \\# Rename the alias to your organization's namespace (acme::log) as you like.
+    \\# Link dino_util PUBLIC once a header in include/ includes an SDK header.
+    \\dino_library({0s} ALIAS {0s}::{0s} SOURCES ${{SOURCES}} LINK PRIVATE dino_util)
+    \\
+    \\# Every tests/test_*.c is a test executable (utest.h); `dino test` runs them.
+    \\# With LIBRARIES they exist only when this library is the project being
+    \\# tested, so they can't clash with the tests of the projects that link it.
+    \\dino_tests(LIBRARIES {0s}::{0s})
+    \\
+;
+
+/// {0s} the library's name as a C identifier, {1s} the header guard.
+const library_header_template =
+    \\#ifndef {1s}
+    \\#define {1s}
+    \\
+    \\// An example to replace with the library's own functions.
+    \\const char *{0s}_greeting(void);
+    \\
+    \\#endif
+    \\
+;
+
+const library_source_template =
+    \\#include <{0s}/{0s}.h>
+    \\
+    \\const char *{1s}_greeting(void)
+    \\{{
+    \\    return "Hello from {0s}!";
+    \\}}
+    \\
+;
+
+const library_test_template =
+    \\#include <utest.h>
+    \\
+    \\#include <{0s}/{0s}.h>
+    \\
+    \\UTEST({1s}, greets)
+    \\{{
+    \\    EXPECT_STREQ("Hello from {0s}!", {1s}_greeting());
+    \\}}
+    \\
+    \\UTEST_MAIN()
+    \\
+;
+
+/// A file init writes, at `path` under the directory. `source` is one that an
+/// existing project's CMakeLists.txt would compile, so it's written only into a new one.
+const Output = struct { path: []const u8, data: []const u8, source: bool = false };
+
 const gitignore_template =
     \\build/
     \\compile_commands.json
@@ -162,6 +233,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     var configure = true;
     var no_project = false;
     var with_test = false;
+    var library = false;
     while (args.next()) |arg| {
         if (Args.isHelp(arg)) {
             ctx.print("{s}", .{usage});
@@ -170,6 +242,8 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             configure = false;
         } else if (std.mem.eql(u8, arg, "--no-project")) {
             no_project = true;
+        } else if (std.mem.eql(u8, arg, "--library")) {
+            library = true;
         } else if (std.mem.eql(u8, arg, "--test")) {
             with_test = true;
         } else if (try args.value(ctx, arg, &.{"-C"})) |v| {
@@ -184,6 +258,9 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             dir = arg;
         }
     }
+    // DINO_LIBRARY_PATH takes directories with a CMakeLists.txt, and single-file
+    // mode only builds programs: a one-file library could be neither.
+    if (library and no_project) return ctx.usage("--library writes a project directory, so it can't go with --no-project", .{});
     if (with_test and !no_project) return ctx.usage("--test goes with --no-project: a project has tests/ already", .{});
     if (no_project) return singleFile(ctx, dir, base, configure, with_test);
     // -C as in the other commands and in git and make: an absolute directory
@@ -208,20 +285,23 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     // Before any file: a failure here must not leave a CMakeLists.txt behind,
     // which would make the next attempt take this for an existing project.
     if (is_new) {
-        for ([_][]const u8{ "src", "tests" }) |sub| {
+        const dirs = [_][]const u8{ "src", "tests", ctx.join(&.{ "include", name }) };
+        for (dirs[0..if (library) dirs.len else 2]) |sub| {
             const path = ctx.join(&.{ root, sub });
             cwd.createDirPath(ctx.io, path) catch |e| return ctx.fail("creating {s}: {t}", .{ path, e });
         }
     }
 
-    const outputs = [_]struct { path: []const u8, data: []const u8, source: bool = false }{
-        .{ .path = "CMakeLists.txt", .data = ctx.sprint(cmake_template, .{name}) },
-        .{ .path = "src/main.c", .data = ctx.sprint(main_template, .{name}), .source = true },
-        .{ .path = "tests/test_main.c", .data = ctx.sprint(test_template, .{}), .source = true },
+    const tooling = [_]Output{
         .{ .path = ".gitignore", .data = gitignore_template },
         .{ .path = ".clang-format", .data = templates.clang_format },
         .{ .path = ".clang-tidy", .data = templates.clang_tidy },
     };
+    const outputs = std.mem.concat(ctx.arena, Output, &.{ if (library) &libraryFiles(ctx, name) else &.{
+        .{ .path = "CMakeLists.txt", .data = ctx.sprint(cmake_template, .{name}) },
+        .{ .path = "src/main.c", .data = ctx.sprint(main_template, .{name}), .source = true },
+        .{ .path = "tests/test_main.c", .data = ctx.sprint(test_template, .{}), .source = true },
+    }, &tooling }) catch @panic("OOM");
     for (outputs) |file| {
         const dest = ctx.join(&.{ root, file.path });
         if (ctx.exists(dest)) {
@@ -248,11 +328,29 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
 
     ctx.print("\nNext:\n", .{});
     if (!std.mem.eql(u8, root, ".")) ctx.print("    {s}\n", .{cmake.commandLine(ctx, &.{ "cd", root })});
+    if (library) {
+        ctx.print("    dino test         # build and run tests/\n", .{});
+        ctx.print("    dino build --all  # build for every target\n", .{});
+        ctx.print("\nAdd {s} to DINO_LIBRARY_PATH; projects then link it with\n", .{abs});
+        ctx.print("    target_link_libraries(<program> PRIVATE {s}::{s})\n", .{ name, name });
+        return status;
+    }
     ctx.print("    dino build        # build for this machine\n", .{});
     ctx.print("    dino run          # build and run\n", .{});
     ctx.print("    dino build --all  # build for every target\n", .{});
     ctx.print("    dino test         # build and run tests/\n", .{});
     return status;
+}
+
+fn libraryFiles(ctx: *Ctx, name: []const u8) [4]Output {
+    const ident = identifier(ctx.arena, name);
+    const guard = ctx.sprint("{s}_H", .{std.ascii.allocUpperString(ctx.arena, ident) catch @panic("OOM")});
+    return .{
+        .{ .path = "CMakeLists.txt", .data = ctx.sprint(library_cmake_template, .{name}) },
+        .{ .path = ctx.sprint("include/{s}/{s}.h", .{ name, name }), .data = ctx.sprint(library_header_template, .{ ident, guard }), .source = true },
+        .{ .path = ctx.sprint("src/{s}.c", .{name}), .data = ctx.sprint(library_source_template, .{ name, ident }), .source = true },
+        .{ .path = ctx.sprint("tests/test_{s}.c", .{name}), .data = ctx.sprint(library_test_template, .{ name, ident }), .source = true },
+    };
 }
 
 /// A missing toolchain only skips this step: the files are still a valid
