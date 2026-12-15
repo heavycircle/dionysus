@@ -96,7 +96,7 @@ Where the replacement takes the same arguments, the warning carries a fix that r
 
 The fix changes only the name:
 
-- **The header:** the replacement's header isn't included yet, so clangd then reports the call as undeclared and offers a second quick fix, `Include <dino/core/network.h>`. It finds the header in its index of the project, which includes the SDK's sources, so it needs a moment after the editor opens the project. To get `<...>` rather than `"..."`, see [Editors](editors.md#clangd).
+- **The header:** the replacement's header isn't included yet, so clangd then reports the call as undeclared and offers a second quick fix, `Include <dino/core/network.h>`. It knows the header from `build/dino_sdk_index.c` (see [Editors](editors.md#compile_commandsjson)). To get `<...>` rather than `"..."`, see [Editors](editors.md#clangd).
 - **Types and error checks:** `int s = socket(...)` becomes `int s = dino_socket_create(...)`, which works on Linux and macOS. On Windows a socket doesn't fit an `int`, so declare it `dino_socket_t` and compare it with `DINO_INVALID_SOCKET` rather than `-1`.
 
 Every other call needs more than a new name. `pipe(fds)` fills two file descriptors, while `dino_pipe_create(&r, &w)` gives two `dino_pipe_t` handles that `read`, `write` and `close` don't take, so the code using them changes too. `fork`, the C11 thread calls and the event-loop calls are the same: their replacements take other arguments.

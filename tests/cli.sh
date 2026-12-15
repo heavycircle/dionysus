@@ -409,7 +409,7 @@ case_clean_scope() {
     dino clean "$other" >out 2>&1 || { cat out; return 1; }
     [[ ! -e build/$other && -d build/$host ]] || { ls build; return 1; }
     dino clean >out 2>&1 || { cat out; return 1; }
-    [[ ! -e build/$host && -e build/mine/keep && -L build/link && -d $work/outside ]] || { ls -la build; return 1; }
+    [[ ! -e build/$host && ! -e build/dino_sdk_index.c && -e build/mine/keep && -L build/link && -d $work/outside ]] || { ls -la build; return 1; }
 }
 
 # -C works the same for every command, given a relative path from elsewhere.
@@ -515,6 +515,9 @@ case_compdb_finds_utest_everywhere() {
     # dino writes one argument per line, the file before the arguments.
     awk '/"file": ".*src\/main\.c"/ { inside = 1 } inside && /testing"/ { found = 1 } inside && /^  }/ { inside = 0 }
         END { exit !found }' compile_commands.json || { echo "no <sdk>/testing for src/main.c"; return 1; }
+    # build/dino_sdk_index.c includes every SDK header, for clangd's index.
+    grep -q '^#include <dino/core/network.h>$' build/dino_sdk_index.c || return 1
+    [[ $(grep -c '"file": ".*/build/dino_sdk_index\.c"' compile_commands.json) == 1 ]] || { echo "index not listed once"; return 1; }
 }
 
 # `dino test --memcheck` leaves the editor's compile_commands.json on the

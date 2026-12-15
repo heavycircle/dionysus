@@ -42,7 +42,9 @@ const OutEntry = struct {
 /// includes utest.h still fails to build.
 pub fn write(ctx: *Ctx, src: []const u8, dest: []const u8, target: []const u8, sdk: []const u8) void {
     const cwd = Io.Dir.cwd();
-    const rewritten = rewriteFile(ctx, src, target, sdk) catch |e| {
+    // src is build/<target>/compile_commands.json.
+    const index = writeSdkIndex(ctx, std.fs.path.dirname(std.fs.path.dirname(src) orelse ".") orelse ".", sdk);
+    const rewritten = rewriteFile(ctx, src, target, sdk, index) catch |e| {
         ctx.warn("compile_commands.json not rewritten for clang tools ({t}); copying it as is", .{e});
         cwd.copyFile(src, cwd, dest, ctx.io, .{}) catch |ce|
             ctx.warn("could not copy compile_commands.json: {t}", .{ce});
@@ -54,7 +56,7 @@ pub fn write(ctx: *Ctx, src: []const u8, dest: []const u8, target: []const u8, s
 
 const RewriteError = error{ UnreadableDatabase, ProbeFailed } || std.mem.Allocator.Error;
 
-fn rewriteFile(ctx: *Ctx, src: []const u8, target: []const u8, sdk: []const u8) RewriteError![]const u8 {
+fn rewriteFile(ctx: *Ctx, src: []const u8, target: []const u8, sdk: []const u8, index: ?[]const u8) RewriteError![]const u8 {
     const bytes = Io.Dir.cwd().readFileAlloc(ctx.io, src, ctx.arena, .limited(64 << 20)) catch
         return error.UnreadableDatabase;
     const entries = std.json.parseFromSliceLeaky([]Entry, ctx.arena, bytes, .{ .ignore_unknown_fields = true }) catch
@@ -75,7 +77,79 @@ fn rewriteFile(ctx: *Ctx, src: []const u8, target: []const u8, sdk: []const u8) 
         probes.set(compile.driver, probe);
         o.arguments = try rewriteArgs(ctx.arena, args, probe);
     }
-    return std.json.Stringify.valueAlloc(ctx.arena, out, .{ .whitespace = .indent_2, .emit_null_optional_fields = false });
+    const all = if (index) |file| try withSdkIndex(ctx.arena, out, file, sdk) else out;
+    return std.json.Stringify.valueAlloc(ctx.arena, all, .{ .whitespace = .indent_2, .emit_null_optional_fields = false });
+}
+
+/// clangd indexes only the files under the project, so a dino_* function that
+/// no project file includes yet is unknown to it, and it can't offer the
+/// include that a portability warning's quick fix needs. This file in build/
+/// includes every public SDK header, for the database to list (see
+/// withSdkIndex). Returns its absolute path, or null if it can't be written.
+pub const sdk_index_file = "dino_sdk_index.c";
+
+fn writeSdkIndex(ctx: *Ctx, build_root: []const u8, sdk: []const u8) ?[]const u8 {
+    if (sdk.len == 0) return null;
+    var dir = Io.Dir.cwd().openDir(ctx.io, ctx.join(&.{ sdk, "include" }), .{ .iterate = true }) catch return null;
+    defer dir.close(ctx.io);
+    var walker = dir.walk(ctx.arena) catch @panic("OOM");
+    defer walker.deinit();
+    var headers: std.ArrayList([]const u8) = .empty;
+    while (walker.next(ctx.io) catch null) |entry| {
+        if (entry.kind != .file or !std.mem.endsWith(u8, entry.basename, ".h")) continue;
+        const path = ctx.arena.dupe(u8, entry.path) catch @panic("OOM");
+        std.mem.replaceScalar(u8, path, '\\', '/');
+        headers.append(ctx.arena, path) catch @panic("OOM");
+    }
+    std.mem.sort([]const u8, headers.items, {}, struct {
+        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lessThan);
+    var text: std.ArrayList(u8) = .empty;
+    text.appendSlice(ctx.arena, "// Written by dino for clangd's index; not built.\n") catch @panic("OOM");
+    for (headers.items) |h| text.print(ctx.arena, "#include <{s}>\n", .{h}) catch @panic("OOM");
+    const file = ctx.join(&.{ build_root, sdk_index_file });
+    Io.Dir.cwd().writeFile(ctx.io, .{ .sub_path = file, .data = text.items }) catch return null;
+    return Io.Dir.cwd().realPathFileAlloc(ctx.io, file, ctx.arena) catch null;
+}
+
+/// `out` plus an entry for `index` (see writeSdkIndex), compiled like the first
+/// C file and with the SDK's include directory, which that file may not link.
+fn withSdkIndex(arena: std.mem.Allocator, out: []const OutEntry, index: []const u8, sdk: []const u8) ![]const OutEntry {
+    for (out) |o| {
+        if (!std.mem.endsWith(u8, o.file, ".c")) continue;
+        const args = try arena.alloc([]const u8, o.arguments.len);
+        var found = false;
+        for (o.arguments, args) |a, *b| {
+            const is_file = std.mem.eql(u8, a, o.file);
+            found = found or is_file;
+            b.* = if (is_file) index else a;
+        }
+        if (!found) continue;
+        const include = try std.fs.path.join(arena, &.{ sdk, "include" });
+        const extra: OutEntry = .{ .directory = o.directory, .file = index, .arguments = try std.mem.concat(arena, []const u8, &.{ args, &.{ "-I", include } }), .output = null };
+        return std.mem.concat(arena, OutEntry, &.{ out, &.{extra} });
+    }
+    return out;
+}
+
+test withSdkIndex {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const out = [_]OutEntry{
+        .{ .directory = "/p/build/x", .file = "/p/src/app.rc", .arguments = &.{ "rc", "/p/src/app.rc" }, .output = null },
+        .{ .directory = "/p/build/x", .file = "/p/src/main.c", .arguments = &.{ "clang", "-DX", "-c", "/p/src/main.c" }, .output = "main.o" },
+    };
+    const got = try withSdkIndex(a, &out, "/p/build/dino_sdk_index.c", "/sdk");
+    try std.testing.expectEqual(3, got.len);
+    try std.testing.expectEqualStrings("/p/build/dino_sdk_index.c", got[2].file);
+    try std.testing.expectEqualStrings("/p/build/dino_sdk_index.c", got[2].arguments[3]);
+    try std.testing.expectEqualStrings("-DX", got[2].arguments[1]);
+    try std.testing.expectEqualStrings("-I", got[2].arguments[4]);
+    // No C file whose arguments name it: nothing to copy the flags from.
+    try std.testing.expectEqual(1, (try withSdkIndex(a, out[0..1], "/i.c", "/sdk")).len);
 }
 
 /// The probe's flags plus the SDK's testing/ include directory, where utest.h is.

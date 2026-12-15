@@ -16,6 +16,8 @@ exactly what the build compiles. Entries for other tools, such as a Windows `.rc
 
 A file the database doesn't list yet, such as a test written since the last build, gets the flags of a file near it. So that a new test still finds `utest.h` then, every entry can find it, a program's too; only the editor sees that, and a program that includes `utest.h` still fails to build. The next `dino build`, `run` or `test` adds the new file's own entry.
 
+It also lists `build/dino_sdk_index.c`, a file that includes every SDK header and is never built. clangd indexes only the files under the project, so without it, a `dino_*` function that no file of yours includes yet would be unknown to it: with it, completing `dino_sock...` or using the [quick fix](portability-warnings.md#quick-fixes) for an undeclared `dino_socket_create` offers to add `#include <dino/core/network.h>`. `dino clean` removes it.
+
 Going to the definition of a `dino_*` function opens the SDK's own copy in the cache directory. Those files are read-only: the SDK is shared by every project, so a fix belongs in the [Dionysus repository](https://github.com/heavycircle/dionysus).
 
 It's machine-specific (it holds absolute paths), so the generated `.gitignore` leaves it out of
