@@ -9,7 +9,7 @@
 #define DINO__WINDOWS_H
 
 WINBASEAPI __typeof__(Sleep) Sleep __attribute__((deprecated(
-    "Sleep() is Windows-only; use dino_sleep_ms() from <dino/core/time.h>")));
+    "Sleep() is Windows-only; use dino_sleep_ms() from <dino/core/time.h>", "dino_sleep_ms")));
 WINBASEAPI __typeof__(CreateThread) CreateThread __attribute__((deprecated(
     "CreateThread() is Windows-only; use pthread_create() from <pthread.h>, which works on every target")));
 WINBASEAPI __typeof__(CreatePipe) CreatePipe __attribute__((deprecated(
@@ -28,11 +28,11 @@ WINBASEAPI __typeof__(QueryPerformanceCounter) QueryPerformanceCounter __attribu
 WINBASEAPI __typeof__(TerminateProcess) TerminateProcess __attribute__((deprecated(
     "TerminateProcess() is Windows-only; use dino_process_kill() from <dino/core/process.h>")));
 WINBASEAPI __typeof__(GetCurrentProcessId) GetCurrentProcessId __attribute__((deprecated(
-    "GetCurrentProcessId() is Windows-only; use getpid() from <unistd.h>, which works on every target")));
+    "GetCurrentProcessId() is Windows-only; use getpid() from <unistd.h>, which works on every target", "getpid")));
 WINBASEAPI __typeof__(GetCurrentThreadId) GetCurrentThreadId __attribute__((deprecated(
-    "GetCurrentThreadId() is Windows-only; use dino_thread_current_id() from <dino/core/thread.h>")));
+    "GetCurrentThreadId() is Windows-only; use dino_thread_current_id() from <dino/core/thread.h>", "dino_thread_current_id")));
 WINBASEAPI __typeof__(SwitchToThread) SwitchToThread __attribute__((deprecated(
-    "SwitchToThread() is Windows-only; use sched_yield() from <sched.h>, which works on every target")));
+    "SwitchToThread() is Windows-only; use sched_yield() from <sched.h>, which works on every target", "sched_yield")));
 WINBASEAPI __typeof__(SleepEx) SleepEx __attribute__((deprecated(
     "SleepEx() is Windows-only; use dino_sleep_ms() from <dino/core/time.h>")));
 WINBASEAPI __typeof__(GetEnvironmentVariableA) GetEnvironmentVariableA __attribute__((deprecated(

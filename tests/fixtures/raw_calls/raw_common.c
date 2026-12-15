@@ -27,7 +27,7 @@ void raw_common(void)
 #if (defined(_WIN32) || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE) || defined(__APPLE__)) \
     && (!defined(__APPLE__) || __DARWIN_C_LEVEL >= __DARWIN_C_FULL)
 #define USLEEP_WARNS
-    usleep(1); // expected-warning {{usleep() rounds down to whole milliseconds}}
+    usleep(1); // expected-warning {{usleep() rounds down to whole milliseconds}} fix-it {{dino_sleep_us}}
 #endif
     // glibc declares it only with POSIX feature macros (raw_strict leaves them out).
 #if (!defined(__GLIBC__) || defined(__USE_XOPEN2K)) && !defined(__APPLE__)

@@ -72,21 +72,21 @@ void raw_posix(char **argv, char **envp)
 #endif
 #if defined(_GNU_SOURCE) && defined(__linux__)
     clearenv();                            // expected-warning {{clearenv() is Linux-only}}
-    (void)gettid();                        // expected-warning {{use dino_thread_current_id()}}
+    (void)gettid();                        // expected-warning {{use dino_thread_current_id()}} fix-it {{dino_thread_current_id}}
 #endif
     (void)getpid();
 
-    int s = socket(AF_INET, SOCK_STREAM, 0); // expected-warning {{use dino_socket_create()}}
+    int s = socket(AF_INET, SOCK_STREAM, 0); // expected-warning {{use dino_socket_create()}} fix-it {{dino_socket_create}}
     bind(s, &addr, len);
     listen(s, 1);
-    accept(s, &addr, &len);                // expected-warning {{use dino_socket_accept()}}
-    connect(s, &addr, len);                // expected-warning {{use dino_socket_connect()}}
-    send(s, "x", 1, 0);                    // expected-warning {{use dino_socket_send()}}
+    accept(s, &addr, &len);                // expected-warning {{use dino_socket_accept()}} fix-it {{dino_socket_accept}}
+    connect(s, &addr, len);                // expected-warning {{use dino_socket_connect()}} fix-it {{dino_socket_connect}}
+    send(s, "x", 1, 0);                    // expected-warning {{use dino_socket_send()}} fix-it {{dino_socket_send}}
     recv(s, fds, 1, 0);
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
     shutdown(s, SHUT_RDWR);
     sendto(s, "x", 1, 0, &addr, len);
-    recvfrom(s, fds, 1, 0, &addr, &len);   // expected-warning {{use dino_socket_recvfrom()}}
+    recvfrom(s, fds, 1, 0, &addr, &len);   // expected-warning {{use dino_socket_recvfrom()}} fix-it {{dino_socket_recvfrom}}
 #if defined(_GNU_SOURCE) && defined(__linux__)
     accept4(s, &addr, &len, 0);            // expected-warning {{accept4() is Linux-only}}
 #endif
@@ -116,7 +116,7 @@ void raw_posix(char **argv, char **envp)
     thrd_create(&thr, thread_main, NULL);  // expected-warning {{use pthread_create()}}
     thrd_join(thr, NULL);                  // expected-warning {{use pthread_join()}}
     thrd_detach(thr);                      // expected-warning {{use pthread_detach()}}
-    thrd_yield();                          // expected-warning {{use sched_yield()}}
+    thrd_yield();                          // expected-warning {{use sched_yield()}} fix-it {{sched_yield}}
     mtx_init(&mtx, mtx_plain);             // expected-warning {{use pthread_mutex_init()}}
     mtx_lock(&mtx);                        // expected-warning {{use pthread_mutex_lock()}}
     mtx_trylock(&mtx);                     // expected-warning {{use pthread_mutex_trylock()}}

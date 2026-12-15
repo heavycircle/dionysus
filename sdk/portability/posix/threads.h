@@ -15,7 +15,7 @@ __typeof__(thrd_join) thrd_join __attribute__((deprecated(
 __typeof__(thrd_detach) thrd_detach __attribute__((deprecated(
     "C11 threads don't exist on Windows; use pthread_detach() from <pthread.h>, which works on every target")));
 __typeof__(thrd_yield) thrd_yield __attribute__((deprecated(
-    "C11 threads don't exist on Windows; use sched_yield() from <sched.h>, which works on every target")));
+    "C11 threads don't exist on Windows; use sched_yield() from <sched.h>, which works on every target", "sched_yield")));
 __typeof__(mtx_init) mtx_init __attribute__((deprecated(
     "C11 threads don't exist on Windows; use pthread_mutex_init() from <pthread.h>, which works on every target")));
 __typeof__(mtx_lock) mtx_lock __attribute__((deprecated(

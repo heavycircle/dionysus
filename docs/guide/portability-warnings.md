@@ -28,6 +28,7 @@ It doesn't depend on which clangd or clang-tidy version is installed (see
 `-Werror`.
 
 - [What's flagged](#whats-flagged)
+- [Quick fixes](#quick-fixes)
 - [Opting out](#opting-out)
 - [Tool versions](#tool-versions)
 - [How it works](#how-it-works)
@@ -80,6 +81,25 @@ These stay quiet too:
 - `poll` in a glibc build with `_FORTIFY_SOURCE` (the `dino test --memcheck` build doesn't use it): glibc then calls them through checking versions of its own.
 
 A call inside a **macro** from a system header is a different case from an inline function: the macro expands in your code, so the compiler reports the call there, and under `-Werror` it fails the build. Wrap the macro's use, `DINO_PLATFORM_CALL(VENDOR_FORK())`, or turn the warning off for that file.
+
+## Quick fixes
+
+Where the replacement takes the same arguments, the warning carries a fix that renames the call. clangd offers it as a quick fix (code action), and `clang-tidy --fix` applies it:
+
+| Call                                                             | Renamed to                                                                                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `socket`, `accept`, `connect`, `send`, `recvfrom`                | `dino_socket_create`, `dino_socket_accept`, `dino_socket_connect`, `dino_socket_send`, `dino_socket_recvfrom` |
+| `closesocket`                                                    | `dino_socket_close`                                                                                           |
+| `usleep`, `Sleep`                                                | `dino_sleep_us`, `dino_sleep_ms`                                                                              |
+| `gettid`, `GetCurrentThreadId`                                   | `dino_thread_current_id`                                                                                      |
+| `_getpid`, `GetCurrentProcessId`, `thrd_yield`, `SwitchToThread` | `getpid`, `getpid`, `sched_yield`, `sched_yield`                                                              |
+
+The fix changes only the name:
+
+- **The header:** the replacement's header isn't included yet, so clangd then reports the call as undeclared and offers a second quick fix, `Include <dino/core/network.h>`. It finds the header in its index of the project, which includes the SDK's sources, so it needs a moment after the editor opens the project. To get `<...>` rather than `"..."`, see [Editors](editors.md#clangd).
+- **Types and error checks:** `int s = socket(...)` becomes `int s = dino_socket_create(...)`, which works on Linux and macOS. On Windows a socket doesn't fit an `int`, so declare it `dino_socket_t` and compare it with `DINO_INVALID_SOCKET` rather than `-1`.
+
+Every other call needs more than a new name. `pipe(fds)` fills two file descriptors, while `dino_pipe_create(&r, &w)` gives two `dino_pipe_t` handles that `read`, `write` and `close` don't take, so the code using them changes too. `fork`, the C11 thread calls and the event-loop calls are the same: their replacements take other arguments.
 
 ## Opting out
 
@@ -174,7 +194,7 @@ __typeof__(pipe) pipe __attribute__((deprecated(
   glibc (the `dino test --memcheck` build) and MinGW-w64. On Windows the redeclarations keep their
   `dllimport` linkage.
 - **`deprecated`** makes the compiler warn wherever the function is used in your code, but not
-  inside system headers. clang's `diagnose_if` attribute would allow a custom warning flag, but
+  inside system headers. Its optional second argument, `deprecated("...", "dino_socket_create")`, is the [quick fix](#quick-fixes). clang's `diagnose_if` attribute would allow a custom warning flag, but
   clang shows it even inside system headers, so a header-only library you include could produce
   warnings you can't fix.
 - **`#pragma GCC system_header`** keeps the wrapper itself out of warnings and out of clang-tidy's
@@ -190,7 +210,7 @@ and [organization libraries](libraries.md). The SDK's own sources build with `DI
 `tests/warnings.sh` checks all of this in CI on every target. It builds
 [`tests/fixtures/raw_calls`](../../tests/fixtures/raw_calls), which calls every flagged function, in
 four language modes, under clang's `-verify`: every call must produce its exact warning, and nothing
-else may warn, including flagged calls inside a system header's inline functions. It then builds the fixture again with the project opt-out, where nothing may warn.
+else may warn, including flagged calls inside a system header's inline functions. A build without `-verify` checks the quick fixes: each warning line offers exactly the fix its `fix-it {{name}}` comment names, or none. It then builds the fixture again with the project opt-out, where nothing may warn.
 
 ## Troubleshooting
 

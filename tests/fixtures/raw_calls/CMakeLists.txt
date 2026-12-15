@@ -40,6 +40,16 @@ variant(strict 11 OFF)
 variant(posix2008 11 OFF _POSIX_C_SOURCE=200809L)
 variant(gnu 17 ON _GNU_SOURCE)
 
+# -verify keeps clang from printing fix-its, so a build without it prints them
+# for tests/warnings.sh to compare with the `fix-it {{...}}` comments.
+if(NOT DINO_NO_PLATFORM_WARNINGS)
+    add_library(raw_fixits STATIC raw_common.c ${platform})
+    target_link_libraries(raw_fixits PRIVATE dino_core)
+    target_include_directories(raw_fixits SYSTEM PRIVATE system)
+    target_compile_definitions(raw_fixits PRIVATE _GNU_SOURCE)
+    target_compile_options(raw_fixits PRIVATE -fdiagnostics-parseable-fixits -Wno-error=deprecated-declarations)
+endif()
+
 # Per-target opt-out, as a project would set it.
 add_library(raw_allowed STATIC raw_common.c ${platform})
 target_link_libraries(raw_allowed PRIVATE dino_core)
