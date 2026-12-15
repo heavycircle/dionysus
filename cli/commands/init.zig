@@ -36,7 +36,8 @@ pub const usage =
     \\docs/guide/libraries.md): CMakeLists.txt defines the static library
     \\<name> with the alias <name>::<name>, include/<name>/<name>.h is its public
     \\header, src/<name>.c its code and tests/test_<name>.c its first test, which
-    \\exists only when the library itself is tested. Projects link it once its
+    \\exists only when the library itself is tested. Its .clang-format sorts
+    \\<name/...> includes into a block of their own. Projects link it once its
     \\directory is listed in DINO_LIBRARY_PATH.
     \\
     \\With --no-project, writes a single source file instead (default: main.c;
@@ -294,7 +295,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
 
     const tooling = [_]Output{
         .{ .path = ".gitignore", .data = gitignore_template },
-        .{ .path = ".clang-format", .data = templates.clang_format },
+        .{ .path = ".clang-format", .data = if (library) libraryClangFormat(ctx.arena, name) else templates.clang_format },
         .{ .path = ".clang-tidy", .data = templates.clang_tidy },
     };
     const outputs = std.mem.concat(ctx.arena, Output, &.{ if (library) &libraryFiles(ctx, name) else &.{
@@ -351,6 +352,24 @@ fn libraryFiles(ctx: *Ctx, name: []const u8) [4]Output {
         .{ .path = ctx.sprint("src/{s}.c", .{name}), .data = ctx.sprint(library_source_template, .{ name, ident }), .source = true },
         .{ .path = ctx.sprint("tests/test_{s}.c", .{name}), .data = ctx.sprint(library_test_template, .{ name, ident }), .source = true },
     };
+}
+
+/// The catch-all for angle-bracket includes, the system headers' block.
+const system_category = "  - Regex: '^<'\n";
+
+/// The SDK's .clang-format with a block of its own for `<name/...>`, after the
+/// SDK's: otherwise the library's headers sort among the system headers.
+fn libraryClangFormat(arena: std.mem.Allocator, name: []const u8) []const u8 {
+    const own = std.fmt.allocPrint(arena, "  # This library's own headers, after the SDK's.\n  - Regex: '^<{s}/'\n    Priority: 6\n", .{name}) catch @panic("OOM");
+    return std.mem.replaceOwned(u8, arena, templates.clang_format, system_category, std.mem.concat(arena, u8, &.{ own, system_category }) catch @panic("OOM")) catch @panic("OOM");
+}
+
+test libraryClangFormat {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const got = libraryClangFormat(arena_state.allocator(), "acme_log");
+    try std.testing.expectEqual(1, std.mem.count(u8, templates.clang_format, system_category));
+    try std.testing.expect(std.mem.indexOf(u8, got, "  - Regex: '^<acme_log/'\n    Priority: 6\n" ++ system_category) != null);
 }
 
 /// A missing toolchain only skips this step: the files are still a valid

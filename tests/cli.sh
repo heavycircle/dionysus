@@ -1248,12 +1248,14 @@ case_init_library() {
     grep -q 'DINO_LIBRARY_PATH' out || { cat out; return 1; }
     grep -q 'dino_library(acme-log ALIAS acme-log::acme-log' acme-log/CMakeLists.txt || return 1
     grep -q 'const char \*acme_log_greeting(void);' acme-log/include/acme-log/acme-log.h || return 1
+    grep -q "^  - Regex: '^<acme-log/'$" acme-log/.clang-format || return 1
     dino test -C acme-log >out 2>&1 || { cat out; return 1; }
     grep -Eq '100% tests passed(, 0 tests failed)? out of 1$' out || { cat out; return 1; }
     dino build win64 -C acme-log >out 2>&1 || { cat out; return 1; }
 
     export DINO_LIBRARY_PATH=$work/init_lib/acme-log
     project init_lib_app
+    ! grep -q 'acme-log' .clang-format || { echo "the app's .clang-format names the library"; return 1; }
     echo 'target_link_libraries(init_lib_app PRIVATE acme-log::acme-log)' >>CMakeLists.txt
     printf '#include <stdio.h>\n\n#include <acme-log/acme-log.h>\n\nint main(void)\n{\n    puts(acme_log_greeting());\n    return 0;\n}\n' >src/main.c
     [[ $(dino run 2>/dev/null) == 'Hello from acme-log!' ]] || return 1
