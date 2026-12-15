@@ -57,7 +57,10 @@ else()
 endif()
 
 configure_file(cmake/version.h.in "${CMAKE_CURRENT_BINARY_DIR}/include/dino/version.h" @ONLY)
-target_include_directories(dino_core PUBLIC include "${CMAKE_CURRENT_BINARY_DIR}/include")
+# SYSTEM, as the prebuilt SDK's imported targets are: a project gets no warnings
+# from inside SDK headers, and clangd writes their includes as <dino/...>. The
+# headers' own warnings are tests/headers.sh's to catch.
+target_include_directories(dino_core SYSTEM PUBLIC include "${CMAKE_CURRENT_BINARY_DIR}/include")
 
 if(WIN32)
     # advapi32 for RtlGenRandom (unguessable pipe names, getentropy).

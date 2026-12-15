@@ -41,12 +41,7 @@ compiler, and the `.clang-tidy` that `dino init` writes is readable by old versi
 
 clangd also runs the checks in `.clang-tidy` as you type and formats with `.clang-format`.
 
-Some portability warnings come with a [quick fix](portability-warnings.md#quick-fixes) that renames the call, after which clangd offers to include the replacement's header. clangd writes that include as `"dino/core/network.h"`. From clangd 20, a `.clangd` file at the project root makes it `<dino/core/network.h>`:
-
-```yaml
-Style:
-  AngledHeaders: ["dino/.*"]
-```
+Some portability warnings come with a [quick fix](portability-warnings.md#quick-fixes) that renames the call, after which clangd offers to include the replacement's header. The SDK's headers are system headers to a project (`-isystem`), so clangd writes the include as `<dino/core/network.h>`, and nothing in them warns in your build.
 
 ## clang-tidy and clang-format
 
