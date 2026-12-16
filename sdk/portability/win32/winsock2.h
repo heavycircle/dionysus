@@ -35,7 +35,7 @@ WINSOCK_API_LINKAGE __typeof__(WSASocketW) WSASocketW __attribute__((deprecated(
     "WSASocketW() is Windows-only; use dino_socket_create() from <dino/core/network.h>")));
 #if _WIN32_WINNT >= 0x0600
 WINSOCK_API_LINKAGE __typeof__(WSAPoll) WSAPoll __attribute__((deprecated(
-    "WSAPoll() is Windows-only; use poll() from <poll.h>, which works on every target")));
+    "WSAPoll() is Windows-only; use poll() from <poll.h>, which works on every target", "poll")));
 #endif
 
 #endif
