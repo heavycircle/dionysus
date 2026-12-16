@@ -16,13 +16,33 @@ jobs:
     name: pr-title
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write # to shorten a Dependabot title
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Dependabot's titles can't be configured, and a group of one update gets
+      # " in the actions group across 1 directory" appended, past 72 characters.
+      # The rename made with this token starts no new run, so the step below
+      # checks the new title.
+      - name: Shorten a Dependabot title
+        id: dependabot
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          short=$(sed -E 's/ in the [^ ]+ group( across [0-9]+ director(y|ies))?$//' <<<"$TITLE")
+          if [[ $short != "$TITLE" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f title="$short" >/dev/null
+          fi
+          echo "title=$short" >>"$GITHUB_OUTPUT"
       # Through the environment: a title is untrusted text, never pasted into
       # the script.
       - name: Check the title
         env:
-          TITLE: ${{ github.event.pull_request.title }}
+          TITLE: ${{ steps.dependabot.outputs.title || github.event.pull_request.title }}
         run: scripts/lintcommit.sh --subject "$TITLE"
