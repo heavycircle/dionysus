@@ -6,10 +6,11 @@ const build = @import("build.zig");
 const cmake = @import("../cmake.zig");
 const targets = @import("../targets.zig");
 const files = @import("../files.zig");
+const libraries = @import("../libraries.zig");
 const templates = @import("templates");
 
 pub const usage =
-    \\Usage: dino init [directory] [options]
+    \\Usage: dino init [directory] [--depends <library>]... [options]
     \\       dino init --library [directory] [options]
     \\       dino init --no-project [file] [options]
     \\
@@ -40,6 +41,13 @@ pub const usage =
     \\<name/...> includes into a block of their own. Projects link it once its
     \\directory is listed in DINO_LIBRARY_PATH.
     \\
+    \\With --depends, the program links an organization library (see
+    \\docs/guide/libraries.md): its dino_library() target, by the alias when it
+    \\has one. <library> is either the name of a directory in DINO_LIBRARY_PATH,
+    \\or a path with a '/' in it (./my_lib, ../my_lib), which CMakeLists.txt
+    \\then adds to DINO_LIBRARY_PATH itself, relative to the project, so the
+    \\project builds without the variable. Give it once per library.
+    \\
     \\With --no-project, writes a single source file instead (default: main.c;
     \\.c is added to a name without an extension, and a missing folder is
     \\created), for `dino run main.c` and the rest of single-file mode (see
@@ -53,6 +61,7 @@ pub const usage =
     \\
     \\Options:
     \\    --library           Write a library for DINO_LIBRARY_PATH, not a program
+    \\    --depends <lib>     Link an organization library: a name or a path
     \\    --no-project        Write a single source file, not a project
     \\    --test              With --no-project: also write a test for the file
     \\    --no-configure      Only write the files; don't run CMake
@@ -61,18 +70,17 @@ pub const usage =
     \\
 ;
 
+/// {0s} the name, {1s} what goes before project(), {2s} the libraries it links.
 const cmake_template =
     \\cmake_minimum_required(VERSION 3.20)
-    \\project({0s} C)
+    \\{1s}project({0s} C)
     \\
     \\file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS src/*.c)
     \\
     \\# dino_executable() is add_executable() plus linking the dino SDK (dino_core, dino_util).
     \\dino_executable({0s} ${{SOURCES}})
     \\target_include_directories({0s} PRIVATE src)
-    \\# Libraries listed in DINO_LIBRARY_PATH are linked by target name, e.g.
-    \\# target_link_libraries({0s} PRIVATE org::config)
-    \\
+    \\{2s}
     \\# Every tests/test_*.c is a test executable (utest.h); `dino test` runs them.
     \\dino_tests()
     \\
@@ -235,6 +243,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     var no_project = false;
     var with_test = false;
     var library = false;
+    var depends: std.ArrayList([]const u8) = .empty;
     while (args.next()) |arg| {
         if (Args.isHelp(arg)) {
             ctx.print("{s}", .{usage});
@@ -247,6 +256,8 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
             library = true;
         } else if (std.mem.eql(u8, arg, "--test")) {
             with_test = true;
+        } else if (try args.value(ctx, arg, &.{"--depends"})) |v| {
+            depends.append(ctx.arena, v) catch @panic("OOM");
         } else if (try args.value(ctx, arg, &.{"-C"})) |v| {
             base = v;
         } else if (std.mem.startsWith(u8, arg, "-")) {
@@ -261,6 +272,9 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     }
     // DINO_LIBRARY_PATH takes directories with a CMakeLists.txt, and single-file
     // mode only builds programs: a one-file library could be neither.
+    if (depends.items.len != 0 and (library or no_project)) {
+        return ctx.usage("--depends goes with a program project; a library links others in its dino_library(... LINK ...)", .{});
+    }
     if (library and no_project) return ctx.usage("--library writes a project directory, so it can't go with --no-project", .{});
     if (with_test and !no_project) return ctx.usage("--test goes with --no-project: a project has tests/ already", .{});
     if (no_project) return singleFile(ctx, dir, base, configure, with_test);
@@ -280,9 +294,33 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     // name, whatever that is, and gets no second main() or sample test, which
     // its own CMakeLists.txt would pick up. Only the tooling files are added.
     const is_new = !ctx.exists(ctx.join(&.{ root, "CMakeLists.txt" }));
+    if (!is_new and depends.items.len != 0) {
+        return ctx.usage("{s} has a CMakeLists.txt already, which init doesn't change: link the library there with target_link_libraries()", .{if (std.mem.eql(u8, root, ".")) "this directory" else root});
+    }
     if (is_new and isReserved(name)) {
         return ctx.usage("'{s}' can't be a project name: CMake or dino already has a target by that name; use a directory with another name", .{name});
     }
+    var before_project: std.ArrayList(u8) = .empty;
+    var links: std.ArrayList(u8) = .empty;
+    for (depends.items) |dep| {
+        const found = try dependency(ctx, dep, base, here, abs);
+        if (found.relative) |rel| {
+            if (before_project.items.len == 0) before_project.appendSlice(ctx.arena,
+                \\
+                \\# Libraries next to this project, built and linked like those in
+                \\# DINO_LIBRARY_PATH; before project(), where dino adds them.
+                \\
+            ) catch @panic("OOM");
+            before_project.print(ctx.arena, "list(APPEND DINO_LIBRARY_PATH \"${{CMAKE_CURRENT_SOURCE_DIR}}/{s}\")\n", .{rel}) catch @panic("OOM");
+        }
+        links.print(ctx.arena, " {s}", .{found.target}) catch @panic("OOM");
+    }
+    if (before_project.items.len != 0) before_project.append(ctx.arena, '\n') catch @panic("OOM");
+    const link_block = if (links.items.len == 0)
+        ctx.sprint("# Libraries listed in DINO_LIBRARY_PATH are linked by target name, e.g.\n# target_link_libraries({s} PRIVATE org::config)\n", .{name})
+    else
+        ctx.sprint("target_link_libraries({s} PRIVATE{s})\n", .{ name, links.items });
+
     // Before any file: a failure here must not leave a CMakeLists.txt behind,
     // which would make the next attempt take this for an existing project.
     if (is_new) {
@@ -299,7 +337,7 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
         .{ .path = ".clang-tidy", .data = templates.clang_tidy },
     };
     const outputs = std.mem.concat(ctx.arena, Output, &.{ if (library) &libraryFiles(ctx, name) else &.{
-        .{ .path = "CMakeLists.txt", .data = ctx.sprint(cmake_template, .{name}) },
+        .{ .path = "CMakeLists.txt", .data = ctx.sprint(cmake_template, .{ name, before_project.items, link_block }) },
         .{ .path = "src/main.c", .data = ctx.sprint(main_template, .{name}), .source = true },
         .{ .path = "tests/test_main.c", .data = ctx.sprint(test_template, .{}), .source = true },
     }, &tooling }) catch @panic("OOM");
@@ -370,6 +408,95 @@ test libraryClangFormat {
     const got = libraryClangFormat(arena_state.allocator(), "acme_log");
     try std.testing.expectEqual(1, std.mem.count(u8, templates.clang_format, system_category));
     try std.testing.expect(std.mem.indexOf(u8, got, "  - Regex: '^<acme_log/'\n    Priority: 6\n" ++ system_category) != null);
+}
+
+const Dependency = struct {
+    /// What the program links: the library's dino_library() alias, or its name.
+    target: []const u8,
+    /// From the project to a library given by path, with '/'; null for one
+    /// found in DINO_LIBRARY_PATH.
+    relative: ?[]const u8,
+};
+
+/// `arg` with a '/' (or on Windows a '\\') is a library's directory, relative to
+/// -C's `base` like the project's; otherwise the name of a DINO_LIBRARY_PATH
+/// directory. `here` is the current directory and `project` the project's,
+/// both absolute.
+fn dependency(ctx: *Ctx, arg: []const u8, base: ?[]const u8, here: []const u8, project: []const u8) Ctx.Error!Dependency {
+    const is_path = std.mem.indexOfAny(u8, arg, if (@import("builtin").os.tag == .windows) "/\\" else "/") != null;
+    const dir = if (is_path) blk: {
+        // Resolved as text first: -C's directory may not exist yet.
+        const given = std.fs.path.resolve(ctx.arena, &.{ here, base orelse ".", arg }) catch @panic("OOM");
+        break :blk Io.Dir.cwd().realPathFileAlloc(ctx.io, given, ctx.arena) catch
+            return ctx.usage("--depends {s}: no such directory", .{arg});
+    } else blk: {
+        const registered = try libraries.resolve(ctx);
+        for (registered) |path| {
+            if (std.mem.eql(u8, std.fs.path.basename(path), arg)) break :blk path;
+        }
+        return ctx.usage("--depends {s}: no directory of that name in {s}; give a path to it instead, such as ./{s}", .{ arg, libraries.env_var, arg });
+    };
+    const text = Io.Dir.cwd().readFileAlloc(ctx.io, ctx.join(&.{ dir, "CMakeLists.txt" }), ctx.arena, .limited(1 << 20)) catch
+        return ctx.usage("--depends {s}: {s} has no CMakeLists.txt", .{ arg, dir });
+    const targets_found = libraryTargets(ctx.arena, text);
+    if (targets_found.len != 1) {
+        return ctx.usage("--depends {s}: {s}/CMakeLists.txt has {d} dino_library() calls, so which target to link isn't clear; link it with target_link_libraries() yourself", .{ arg, dir, targets_found.len });
+    }
+    if (!is_path) return .{ .target = targets_found[0], .relative = null };
+    const rel = std.fs.path.relativeAlloc(ctx.arena, here, null, project, dir) catch @panic("OOM");
+    std.mem.replaceScalar(u8, rel, '\\', '/');
+    return .{ .target = targets_found[0], .relative = rel };
+}
+
+/// The target of each dino_library() call in a CMakeLists.txt: its ALIAS when
+/// it has one, else its name. Comments are skipped; arguments are taken as
+/// written, so a variable stays a variable.
+fn libraryTargets(arena: std.mem.Allocator, text: []const u8) []const []const u8 {
+    var code: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        code.appendSlice(arena, line[0 .. std.mem.indexOfScalar(u8, line, '#') orelse line.len]) catch @panic("OOM");
+        code.append(arena, '\n') catch @panic("OOM");
+    }
+    var found: std.ArrayList([]const u8) = .empty;
+    var rest = code.items;
+    while (std.mem.indexOf(u8, rest, "dino_library(")) |at| {
+        // Not the end of a longer name, such as my_dino_library(.
+        const whole = at == 0 or !(std.ascii.isAlphanumeric(rest[at - 1]) or rest[at - 1] == '_');
+        rest = rest[at + "dino_library(".len ..];
+        if (!whole) continue;
+        const args = rest[0 .. std.mem.indexOfScalar(u8, rest, ')') orelse rest.len];
+        var tokens = std.mem.tokenizeAny(u8, args, " \t\r\n");
+        const name = tokens.next() orelse continue;
+        var target = name;
+        while (tokens.next()) |t| {
+            if (std.mem.eql(u8, t, "ALIAS")) {
+                target = tokens.next() orelse name;
+                break;
+            }
+        }
+        found.append(arena, target) catch @panic("OOM");
+    }
+    return found.items;
+}
+
+test libraryTargets {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const one = libraryTargets(a,
+        \\project(Org C)
+        \\# dino_library(old ALIAS old::old)
+        \\dino_library(org_config
+        \\    ALIAS org::config SOURCES src/config.c LINK PUBLIC dino_util)
+        \\my_dino_library(other)
+    );
+    try std.testing.expectEqual(1, one.len);
+    try std.testing.expectEqualStrings("org::config", one[0]);
+    const plain = libraryTargets(a, "dino_library(acme_log SOURCES a.c)\ndino_library(acme_proto INTERFACE)\n");
+    try std.testing.expectEqual(2, plain.len);
+    try std.testing.expectEqualStrings("acme_log", plain[0]);
+    try std.testing.expectEqual(0, libraryTargets(a, "add_library(x STATIC x.c)\n").len);
 }
 
 /// A missing toolchain only skips this step: the files are still a valid

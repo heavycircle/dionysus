@@ -10,6 +10,7 @@ internal protocols) and third-party libraries you want every project to use at o
 
 - [Quick start](#quick-start)
 - [Registering libraries](#registering-libraries)
+- [Starting a program that uses one](#starting-a-program-that-uses-one)
 - [Writing a library](#writing-a-library)
 - [Testing a library](#testing-a-library)
 - [Example: an organization's libraries](#example-an-organizations-libraries)
@@ -75,6 +76,27 @@ settings shown in [CONTRIBUTING.md](../../CONTRIBUTING.md#c-projects-and-example
 ```sh
 cmake ... -DCMAKE_PROJECT_INCLUDE=$SDK/cmake/Dino.cmake "-DDINO_LIBRARY_PATH=/opt/acme/acme_log;/opt/acme/acme_proto"
 ```
+
+## Starting a program that uses one
+
+`dino init --depends` writes the `target_link_libraries` line for you. Give it once per library:
+
+```sh
+dino init billing --depends acme_log           # a directory in DINO_LIBRARY_PATH, by name
+dino init billing --depends ../libs/acme_log   # a library's directory, by path
+```
+
+- **By name**, the library must already be registered, and the project builds wherever `DINO_LIBRARY_PATH` lists it, as for any project.
+- **By path** (anything with a `/` in it, so `./acme_log` for one in the current directory), the project registers the library itself: its `CMakeLists.txt` adds the directory to `DINO_LIBRARY_PATH` before `project()`, relative to the project, so it builds without the variable wherever the two directories sit side by side, as in one repository:
+
+  ```cmake
+  list(APPEND DINO_LIBRARY_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../libs/acme_log")
+  project(billing C)
+  ```
+
+  A directory the variable lists too is still added once. `dino doctor` lists only the variable's entries.
+
+The program links the library's `dino_library()` target, by its alias when it has one (`acme::log`). A library with no `dino_library()` call, or several, is refused, since which target to link isn't clear: link it with `target_link_libraries()` yourself. `init` only writes new projects, so for an existing one, add the line by hand.
 
 ## Writing a library
 

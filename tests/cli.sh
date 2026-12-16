@@ -1224,6 +1224,40 @@ case_init_failures() {
     grep -q 'files were created, but configuring failed' out && grep -q '^Next:' out
 }
 
+# init --depends links a library's dino_library() alias: one given by path is
+# added to DINO_LIBRARY_PATH by the project itself, relative to it, and once
+# even when the variable lists it too; one given by name must be in the
+# variable. What can't work is refused before anything is written.
+case_init_depends() {
+    mkdir -p "$work/depends" && cd "$work/depends" || return 1
+    dino init --library --no-configure libs/greet >/dev/null || return 1
+    printf '#include <stdio.h>\n\n#include <greet/greet.h>\n\nint main(void)\n{\n    puts(greet_greeting());\n    return 0;\n}\n' >main.c
+    dino init --no-configure -C apps by_path --depends ../libs/greet >out 2>&1 || { cat out; return 1; }
+    # shellcheck disable=SC2016 # for CMake to expand
+    grep -qF 'list(APPEND DINO_LIBRARY_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../libs/greet")' apps/by_path/CMakeLists.txt || return 1
+    grep -qx 'target_link_libraries(by_path PRIVATE greet::greet)' apps/by_path/CMakeLists.txt || return 1
+    cp main.c apps/by_path/src/main.c
+    [[ $(dino run -C apps/by_path 2>/dev/null) == 'Hello from greet!' ]] || return 1
+    [[ $(DINO_LIBRARY_PATH=$work/depends/libs/greet dino run -C apps/by_path 2>/dev/null) == 'Hello from greet!' ]] || return 1
+
+    export DINO_LIBRARY_PATH=$work/depends/libs/greet
+    dino init --no-configure by_name --depends greet >/dev/null || return 1
+    ! grep -q 'list(APPEND' by_name/CMakeLists.txt || return 1
+    cp main.c by_name/src/main.c
+    [[ $(dino run -C by_name 2>/dev/null) == 'Hello from greet!' ]] || return 1
+
+    printf 'project(plain C)\nadd_library(plain STATIC plain.c)\n' >CMakeLists.txt.plain
+    mkdir -p libs/plain && mv CMakeLists.txt.plain libs/plain/CMakeLists.txt
+    local cmd code
+    for cmd in 'init x --depends nope' 'init x --depends ./libs/none' 'init x --depends ./libs/plain' \
+        'init --library x --depends greet' 'init --no-project x --depends greet' 'init by_name --depends greet'; do
+        eval "dino $cmd" >/dev/null 2>&1
+        code=$?
+        [[ $code == 2 ]] || { echo "dino $cmd: exit $code"; return 1; }
+    done
+    [[ ! -e x && ! -e x.c ]]
+}
+
 # init -C <dir> works from <dir>, as -C does elsewhere.
 case_init_dash_c() {
     mkdir -p "$work/c" && cd "$work/c" || return 1
