@@ -515,8 +515,10 @@ case_compdb_finds_utest_everywhere() {
     # dino writes one argument per line, the file before the arguments.
     awk '/"file": ".*src\/main\.c"/ { inside = 1 } inside && /testing"/ { found = 1 } inside && /^  }/ { inside = 0 }
         END { exit !found }' compile_commands.json || { echo "no <sdk>/testing for src/main.c"; return 1; }
-    # build/dino_sdk_index.c includes every SDK header, for clangd's index.
+    # build/dino_sdk_index.c includes every SDK header and the POSIX ones the
+    # SDK covers, for clangd's index.
     grep -q '^#include <dino/core/network.h>$' build/dino_sdk_index.c || return 1
+    grep -q '^#include <poll.h>$' build/dino_sdk_index.c || return 1
     [[ $(grep -c '"file": ".*/build/dino_sdk_index\.c"' compile_commands.json) == 1 ]] || { echo "index not listed once"; return 1; }
 }
 
@@ -1238,6 +1240,11 @@ case_init_depends() {
     grep -qx 'target_link_libraries(by_path PRIVATE greet::greet)' apps/by_path/CMakeLists.txt || return 1
     cp main.c apps/by_path/src/main.c
     [[ $(dino run -C apps/by_path 2>/dev/null) == 'Hello from greet!' ]] || return 1
+    # Its headers sort into a block of their own, come as <greet/...> from the
+    # editor (a system include directory) and are in clangd's index.
+    grep -qF "  - Regex: '^<greet/'" apps/by_path/.clang-format || return 1
+    grep -q -- '-isystem.*/libs/greet/include' apps/by_path/build/*/compile_commands.json || return 1
+    grep -q '^#include <greet/greet.h>$' apps/by_path/build/dino_sdk_index.c || return 1
     [[ $(DINO_LIBRARY_PATH=$work/depends/libs/greet dino run -C apps/by_path 2>/dev/null) == 'Hello from greet!' ]] || return 1
 
     export DINO_LIBRARY_PATH=$work/depends/libs/greet

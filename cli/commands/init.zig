@@ -46,7 +46,9 @@ pub const usage =
     \\has one. <library> is either the name of a directory in DINO_LIBRARY_PATH,
     \\or a path with a '/' in it (./my_lib, ../my_lib), which CMakeLists.txt
     \\then adds to DINO_LIBRARY_PATH itself, relative to the project, so the
-    \\project builds without the variable. Give it once per library.
+    \\project builds without the variable. Give it once per library. The
+    \\project's .clang-format sorts the libraries' includes into a block of
+    \\their own.
     \\
     \\With --no-project, writes a single source file instead (default: main.c;
     \\.c is added to a name without an extension, and a missing folder is
@@ -302,8 +304,10 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     }
     var before_project: std.ArrayList(u8) = .empty;
     var links: std.ArrayList(u8) = .empty;
+    var prefixes: std.ArrayList([]const u8) = .empty;
     for (depends.items) |dep| {
         const found = try dependency(ctx, dep, base, here, abs);
+        includePrefixes(ctx, found.dir, &prefixes);
         if (found.relative) |rel| {
             if (before_project.items.len == 0) before_project.appendSlice(ctx.arena,
                 \\
@@ -333,7 +337,12 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
 
     const tooling = [_]Output{
         .{ .path = ".gitignore", .data = gitignore_template },
-        .{ .path = ".clang-format", .data = if (library) libraryClangFormat(ctx.arena, name) else templates.clang_format },
+        .{ .path = ".clang-format", .data = if (library)
+            withIncludeBlock(ctx.arena, "This library's own headers", &.{name})
+        else if (prefixes.items.len != 0)
+            withIncludeBlock(ctx.arena, "The libraries this program links", prefixes.items)
+        else
+            templates.clang_format },
         .{ .path = ".clang-tidy", .data = templates.clang_tidy },
     };
     const outputs = std.mem.concat(ctx.arena, Output, &.{ if (library) &libraryFiles(ctx, name) else &.{
@@ -395,19 +404,35 @@ fn libraryFiles(ctx: *Ctx, name: []const u8) [4]Output {
 /// The catch-all for angle-bracket includes, the system headers' block.
 const system_category = "  - Regex: '^<'\n";
 
-/// The SDK's .clang-format with a block of its own for `<name/...>`, after the
-/// SDK's: otherwise the library's headers sort among the system headers.
-fn libraryClangFormat(arena: std.mem.Allocator, name: []const u8) []const u8 {
-    const own = std.fmt.allocPrint(arena, "  # This library's own headers, after the SDK's.\n  - Regex: '^<{s}/'\n    Priority: 6\n", .{name}) catch @panic("OOM");
+/// The SDK's .clang-format with a block of its own for `<prefix/...>` includes,
+/// after the SDK's: otherwise library headers sort among the system headers.
+fn withIncludeBlock(arena: std.mem.Allocator, what: []const u8, prefixes: []const []const u8) []const u8 {
+    const alternatives = std.mem.join(arena, "|", prefixes) catch @panic("OOM");
+    const pattern = if (prefixes.len == 1) alternatives else std.fmt.allocPrint(arena, "({s})", .{alternatives}) catch @panic("OOM");
+    const own = std.fmt.allocPrint(arena, "  # {s}, after the SDK's.\n  - Regex: '^<{s}/'\n    Priority: 6\n", .{ what, pattern }) catch @panic("OOM");
     return std.mem.replaceOwned(u8, arena, templates.clang_format, system_category, std.mem.concat(arena, u8, &.{ own, system_category }) catch @panic("OOM")) catch @panic("OOM");
 }
 
-test libraryClangFormat {
+test withIncludeBlock {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
-    const got = libraryClangFormat(arena_state.allocator(), "acme_log");
+    const a = arena_state.allocator();
     try std.testing.expectEqual(1, std.mem.count(u8, templates.clang_format, system_category));
-    try std.testing.expect(std.mem.indexOf(u8, got, "  - Regex: '^<acme_log/'\n    Priority: 6\n" ++ system_category) != null);
+    const one = withIncludeBlock(a, "Own", &.{"acme_log"});
+    try std.testing.expect(std.mem.indexOf(u8, one, "  # Own, after the SDK's.\n  - Regex: '^<acme_log/'\n    Priority: 6\n" ++ system_category) != null);
+    const two = withIncludeBlock(a, "Linked", &.{ "acme_log", "acme_proto" });
+    try std.testing.expect(std.mem.indexOf(u8, two, "  - Regex: '^<(acme_log|acme_proto)/'\n") != null);
+}
+
+/// Adds each directory under `dir`/include to `out`: the `<prefix/...>` its
+/// headers are included by, under the dino_library() convention.
+fn includePrefixes(ctx: *Ctx, dir: []const u8, out: *std.ArrayList([]const u8)) void {
+    var include = Io.Dir.cwd().openDir(ctx.io, ctx.join(&.{ dir, "include" }), .{ .iterate = true }) catch return;
+    defer include.close(ctx.io);
+    var it = include.iterate();
+    while (it.next(ctx.io) catch null) |entry| {
+        if (entry.kind == .directory) out.append(ctx.arena, ctx.arena.dupe(u8, entry.name) catch @panic("OOM")) catch @panic("OOM");
+    }
 }
 
 const Dependency = struct {
@@ -416,6 +441,8 @@ const Dependency = struct {
     /// From the project to a library given by path, with '/'; null for one
     /// found in DINO_LIBRARY_PATH.
     relative: ?[]const u8,
+    /// The library's directory, absolute.
+    dir: []const u8,
 };
 
 /// `arg` with a '/' (or on Windows a '\\') is a library's directory, relative to
@@ -442,10 +469,10 @@ fn dependency(ctx: *Ctx, arg: []const u8, base: ?[]const u8, here: []const u8, p
     if (targets_found.len != 1) {
         return ctx.usage("--depends {s}: {s}/CMakeLists.txt has {d} dino_library() calls, so which target to link isn't clear; link it with target_link_libraries() yourself", .{ arg, dir, targets_found.len });
     }
-    if (!is_path) return .{ .target = targets_found[0], .relative = null };
+    if (!is_path) return .{ .target = targets_found[0], .relative = null, .dir = dir };
     const rel = std.fs.path.relativeAlloc(ctx.arena, here, null, project, dir) catch @panic("OOM");
     std.mem.replaceScalar(u8, rel, '\\', '/');
-    return .{ .target = targets_found[0], .relative = rel };
+    return .{ .target = targets_found[0], .relative = rel, .dir = dir };
 }
 
 /// The target of each dino_library() call in a CMakeLists.txt: its ALIAS when

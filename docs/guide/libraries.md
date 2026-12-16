@@ -96,7 +96,7 @@ dino init billing --depends ../libs/acme_log   # a library's directory, by path
 
   A directory the variable lists too is still added once. `dino doctor` lists only the variable's entries.
 
-The program links the library's `dino_library()` target, by its alias when it has one (`acme::log`). A library with no `dino_library()` call, or several, is refused, since which target to link isn't clear: link it with `target_link_libraries()` yourself. `init` only writes new projects, so for an existing one, add the line by hand.
+The program links the library's `dino_library()` target, by its alias when it has one (`acme::log`), and its `.clang-format` sorts the library's includes (each folder under its `include/`) into a block of their own after `<dino/...>`. A library with no `dino_library()` call, or several, is refused, since which target to link isn't clear: link it with `target_link_libraries()` yourself. `init` only writes new projects, so for an existing one, add the line by hand.
 
 ## Writing a library
 
@@ -116,7 +116,7 @@ acme_log/
   .gitignore, .clang-format, .clang-tidy, compile_commands.json, as in a project
 ```
 
-Its `.clang-format` sorts the library's own `<acme_log/...>` includes into a block of their own after `<dino/...>`, rather than among the system headers. A project that uses the library sorts them with the system headers unless its own `.clang-format` gets the same rule, before the `'^<'` one:
+Its `.clang-format` sorts the library's own `<acme_log/...>` includes into a block of their own after `<dino/...>`, rather than among the system headers. A project started with `dino init --depends acme_log` gets the same rule for it; any other project that uses the library sorts them with the system headers unless its own `.clang-format` gets the rule, before the `'^<'` one:
 
 ```yaml
 - Regex: "^<acme_log/"
