@@ -115,7 +115,7 @@ void raw_win32(void)
     select(0, &set, NULL, NULL, NULL);
 #if _WIN32_WINNT >= 0x0600
     WSAPOLLFD pfd = { s, POLLIN, 0 };
-    WSAPoll(&pfd, 1, 0);                            // expected-warning {{use poll() from <poll.h>}}
+    WSAPoll(&pfd, 1, 0);                            // expected-warning {{use poll() from <poll.h>}} fix-it {{poll}}
 #endif
     closesocket(s);                                 // expected-warning {{use dino_socket_close()}} fix-it {{dino_socket_close}}
     WSACleanup();                                   // expected-warning {{WSACleanup() is Windows-only}}

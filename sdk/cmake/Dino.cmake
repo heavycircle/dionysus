@@ -227,6 +227,10 @@ function(dino_library name)
     endif()
     if(arg_INCLUDE)
         target_include_directories(${name} ${scope} ${arg_INCLUDE})
+        # System ones in the projects that link it, as the SDK's are, so editors
+        # offer its includes as <name/...>. As in dino_third_party().
+        get_target_property(dirs ${name} INTERFACE_INCLUDE_DIRECTORIES)
+        set_property(TARGET ${name} APPEND PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${dirs})
     endif()
     if(arg_LINK)
         target_link_libraries(${name} ${arg_LINK})

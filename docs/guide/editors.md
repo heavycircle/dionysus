@@ -16,7 +16,21 @@ exactly what the build compiles. Entries for other tools, such as a Windows `.rc
 
 A file the database doesn't list yet, such as a test written since the last build, gets the flags of a file near it. So that a new test still finds `utest.h` then, every entry can find it, a program's too; only the editor sees that, and a program that includes `utest.h` still fails to build. The next `dino build`, `run` or `test` adds the new file's own entry.
 
-It also lists `build/dino_sdk_index.c`, a file that includes every SDK header and is never built. clangd indexes only the files under the project, so without it, a `dino_*` function that no file of yours includes yet would be unknown to it: with it, completing `dino_sock...` or using the [quick fix](portability-warnings.md#quick-fixes) for an undeclared `dino_socket_create` offers to add `#include <dino/core/network.h>`. `dino clean` removes it.
+It also lists `build/dino_sdk_index.c`, a file that is never built and includes:
+
+- every SDK header;
+- the POSIX headers the SDK makes work on every target (`<poll.h>`, `<arpa/inet.h>`, `<sys/socket.h>`, `<pthread.h>` and the rest), where the target has them;
+- the public headers of the [libraries](libraries.md) the project links.
+
+clangd indexes only the files under the project, so without it, a function that no file of yours includes yet would be unknown to it. With it, clangd offers the missing include:
+
+| You write                               | clangd offers `#include`                         |
+| --------------------------------------- | ------------------------------------------------ |
+| a call to an undeclared function        | as a quick fix, and when you complete it         |
+| a type (`struct sockaddr_in`, `pollfd`) | when you complete it, not as a quick fix         |
+| a macro (`AF_INET`, `POLLIN`)           | never: add the header of a function it goes with |
+
+So `dino_socket_create(...)`, `poll(...)` and `acme_log_write(...)` all get their include from a quick fix, after which `AF_INET` or `POLLIN` are declared too. `dino clean` removes the file.
 
 Going to the definition of a `dino_*` function opens the SDK's own copy in the cache directory. Those files are read-only: the SDK is shared by every project, so a fix belongs in the [Dionysus repository](https://github.com/heavycircle/dionysus).
 
@@ -32,16 +46,16 @@ compiler, and the `.clang-tidy` that `dino init` writes is readable by old versi
 - **VS Code:** install the
   [clangd extension](https://marketplace.visualstudio.com/items?itemName=llvm-vs-code-extensions.vscode-clangd),
   and disable IntelliSense from Microsoft's C/C++ extension if you have it (the clangd extension
-  offers to), so you don't get two sets of errors.
+  offers to), so you don't get two sets of errors. Code - OSS and VSCodium install the same extension from [Open VSX](https://open-vsx.org/extension/llvm-vs-code-extensions/vscode-clangd). Quick fixes are under the light bulb, or `Ctrl+.`.
 - **Neovim:** enable clangd with `vim.lsp.enable('clangd')` (0.11+) or nvim-lspconfig's
-  `require('lspconfig').clangd.setup({})`.
+  `require('lspconfig').clangd.setup({})`. Quick fixes are under `gra` (0.11+) or `vim.lsp.buf.code_action()`.
 - **Emacs:** eglot (built in since Emacs 29) and lsp-mode both use clangd for C by default.
 - **Zed, Helix, Kate, Sublime (LSP package), CLion:** use clangd and pick up
   `compile_commands.json` from the project root without configuration.
 
 clangd also runs the checks in `.clang-tidy` as you type and formats with `.clang-format`.
 
-Some portability warnings come with a [quick fix](portability-warnings.md#quick-fixes) that renames the call, after which clangd offers to include the replacement's header. The SDK's headers are system headers to a project (`-isystem`), so clangd writes the include as `<dino/core/network.h>`, and nothing in them warns in your build.
+Some portability warnings come with a [quick fix](portability-warnings.md#quick-fixes) that renames the call, after which clangd offers to include the replacement's header. The SDK's headers, and those of the libraries a project links, are system headers to it (`-isystem`), so clangd writes the include as `<dino/core/network.h>`, and nothing in them warns in your build.
 
 ## clang-tidy and clang-format
 
