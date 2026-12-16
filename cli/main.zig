@@ -21,6 +21,7 @@ const commands = [_]Command{
     command("cc", "Compile with zig cc and the SDK, for other build systems", @import("commands/cc.zig")),
     .{ .name = "c++", .summary = "The same with zig c++", .usage = @import("commands/cc.zig").usage, .run = @import("commands/cc.zig").mainCxx },
     command("completions", "Install or print shell completions", @import("commands/completions.zig")),
+    command("update", "Update dino to the newest release", @import("commands/update.zig")),
 };
 
 /// Every command as the completion scripts see it, help and version included.
@@ -158,6 +159,8 @@ test {
     _ = @import("sdk_cache.zig");
     _ = @import("targets.zig");
     _ = @import("version.zig");
+    _ = @import("minisign.zig");
+    _ = @import("commands/update.zig");
     _ = @import("commands/build.zig");
     _ = @import("commands/cache.zig");
     _ = @import("commands/cc.zig");

@@ -649,7 +649,7 @@ image is pushed, and last the GitHub Release is published:
 
 - `dino-X.Y.Z-x86_64-linux.tar.xz`, `dino-X.Y.Z-aarch64-linux.tar.xz`, `dino-X.Y.Z-aarch64-macos.tar.xz`, `dino-X.Y.Z-x86_64-macos.tar.xz` and
   `dino-X.Y.Z-x86_64-windows.zip`, each holding `dino`, `LICENSE`, `THIRD-PARTY-LICENSES`, `README.md` and `completions/` (bash, fish and zsh), plus
-  `SHA256SUMS`. `scripts/dist.sh X.Y.Z dist` builds the same archives locally. They are
+  `SHA256SUMS` and its signature `SHA256SUMS.minisig`, which `dino update` checks. `scripts/dist.sh X.Y.Z dist` builds the same archives locally. They are
   [reproducible](https://www.gnu.org/software/tar/manual/html_section/Reproducibility.html):
   timestamps come from `SOURCE_DATE_EPOCH` (default: the commit time), and owners, permissions
   and file order are normalized. The same commit, Zig version and tar/xz/zip versions give
@@ -662,6 +662,18 @@ image is pushed, and last the GitHub Release is published:
 
 - The Docker image `ghcr.io/heavycircle/dionysus`, tagged `:X.Y.Z` and `:X.Y`. If the tag is the
   newest version, `:stable` and `:latest` move to it too, and so does the `stable` git tag.
+
+### The release key
+
+`SHA256SUMS` is signed with [minisign](https://jedisct1.github.io/minisign/), and `dino update` installs only what verifies against `cli/update.pub`, the public key built into dino. The secret key is the `MINISIGN_SECRET_KEY` repository secret, unencrypted, since the workflow can't type a password; the release fails without it. To make a key pair, once, on a trusted machine:
+
+```sh
+minisign -G -W -p update.pub -s release.key   # -W: no password
+cp update.pub cli/update.pub                  # commit it
+gh secret set MINISIGN_SECRET_KEY < release.key
+```
+
+Keep `release.key` offline as the backup. Replacing the key means every dino built with the old `cli/update.pub` refuses the new releases: users of those update once with `DINO_UPDATE_PUBLIC_KEY` set to the new key, or reinstall.
 
 To redo a release (a failed run, a fixed workflow), run **release** from the Actions tab with the
 tag as input, or `gh workflow run release -f tag=vX.Y.Z`. It replaces the assets, keeps the notes,
