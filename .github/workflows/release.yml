@@ -1,6 +1,7 @@
 # Publishes a release for every vX.Y.Z tag pushed by scripts/release.sh:
 # - a GitHub Release with dino archives for each supported platform,
-#   SHA256SUMS, and notes generated from the commits in the release (cliff.toml)
+#   SHA256SUMS and its minisign signature, and notes generated from the
+#   commits in the release (cliff.toml)
 # - the Docker image, for linux/amd64 and linux/arm64, as ghcr.io/<repo>:X.Y.Z,
 #   and as :X.Y if it's the newest
 #   X.Y.Z (re-running v0.5.0 after v0.5.1 leaves :0.5 alone)
@@ -279,6 +280,31 @@ jobs:
         with:
           name: notes
           path: out
+
+      # What `dino update` checks (cli/commands/update.zig): SHA256SUMS signed
+      # with the key whose public half is cli/update.pub, so a mirror can serve
+      # releases but not forge them. The secret is an unencrypted minisign
+      # secret key (`minisign -G -W`), see docs/guide/install.md#updating.
+      - name: Sign SHA256SUMS
+        env:
+          MINISIGN_VERSION: "0.12"
+          MINISIGN_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          if [[ -z $MINISIGN_SECRET_KEY ]]; then
+            echo "::error::no MINISIGN_SECRET_KEY secret: dino update can't install an unsigned release"
+            exit 1
+          fi
+          curl -fsSL "https://github.com/jedisct1/minisign/releases/download/$MINISIGN_VERSION/minisign-$MINISIGN_VERSION-linux.tar.gz" -o "$RUNNER_TEMP/minisign.tar.gz"
+          echo "$MINISIGN_SHA256  $RUNNER_TEMP/minisign.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
+          umask 077
+          printf '%s\n' "$MINISIGN_SECRET_KEY" >"$RUNNER_TEMP/minisign.key"
+          "$RUNNER_TEMP/minisign-linux/x86_64/minisign" -S -s "$RUNNER_TEMP/minisign.key" -m out/dist/SHA256SUMS
+          rm "$RUNNER_TEMP/minisign.key"
+          # A secret that isn't cli/update.pub's other half would publish
+          # releases no dino accepts.
+          "$RUNNER_TEMP/minisign-linux/x86_64/minisign" -V -p cli/update.pub -m out/dist/SHA256SUMS
 
       # Verify a download with: gh attestation verify <archive> -R heavycircle/dionysus
       - name: Attest the archives
