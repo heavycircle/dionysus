@@ -57,7 +57,7 @@ expect() {
     fi
 }
 
-commands='init build run test targets doctor clean cache cc c++ completions version help'
+commands='init build run test targets doctor clean cache cc c++ completions update version help'
 targets='arm arm64 i386 macos-arm64 macos-x86_64 mips mips64 mips64el mipsel ppc ppc64 ppc64le win32 win64 x86_64 aarch64 amd64 i686'
 
 # bash: command names, options, values, targets with sources, nothing after --.
@@ -77,6 +77,7 @@ expect bash 'bash' dino completions b
 expect bash 'c++ cache cc clean completions' dino help c
 expect bash '--no-project --no-configure' dino init --no-
 expect bash '--library' dino init --l
+expect bash '--check' dino update --ch
 
 bad_shells=0
 for shell in fish zsh; do

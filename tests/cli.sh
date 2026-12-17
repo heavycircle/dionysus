@@ -436,7 +436,7 @@ case_doctor_missing_cmake() {
 # Every command has help, help and version included.
 case_help() {
     local c
-    for c in init build run test targets doctor clean help version; do
+    for c in init build run test targets doctor clean update help version; do
         dino help "$c" | grep -q "^Usage: dino $c" || { echo "help $c"; return 1; }
     done
 }
@@ -1263,6 +1263,61 @@ case_init_depends() {
         [[ $code == 2 ]] || { echo "dino $cmd: exit $code"; return 1; }
     done
     [[ ! -e x && ! -e x.c ]]
+}
+
+# dino update installs a release from a file:// mirror only once its signed
+# SHA256SUMS and the archive check out, and builds the newest git tag with
+# --source. Whatever fails leaves the old dino as it was. The new "dino" is a
+# script that answers `version` and `cache clean`; the test key's signer is
+# tests/fixtures/update/minisign_sign.py.
+case_update() {
+    command -v python3 >/dev/null && command -v git >/dev/null || exit 77
+    local arch os sign version
+    arch=$(uname -m)
+    [[ $arch == arm64 ]] && arch=aarch64
+    os=linux
+    [[ $(uname -s) == Darwin ]] && os=macos
+    sign=$repo/tests/fixtures/update/minisign_sign.py
+    mkdir -p "$work/update" && cd "$work/update" || return 1
+    # shellcheck disable=SC2016 # for the stub to expand
+    stub() { printf '#!/bin/sh\ncase "$1" in version) echo "dino %s" ;; cache) echo cleaned ;; esac\n' "$1"; }
+    fresh() { cp "$(command -v dino)" bin/dino && chmod 700 bin/dino; }
+    mkdir -p bin "rel/dino-9.9.9-$arch-$os" mirror/latest/download
+    stub 9.9.9 >"rel/dino-9.9.9-$arch-$os/dino"
+    chmod +x "rel/dino-9.9.9-$arch-$os/dino"
+    tar -C rel -cf - "dino-9.9.9-$arch-$os" | xz >"mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz"
+    (cd mirror/latest/download && shasum -a 256 dino-* >SHA256SUMS && python3 "$sign" sign SHA256SUMS) || return 1
+    export DINO_UPDATE_URL=file://$work/update/mirror
+    DINO_UPDATE_PUBLIC_KEY=$(python3 "$sign" public) || return 1
+    export DINO_UPDATE_PUBLIC_KEY
+    version=$(dino version)
+
+    fresh
+    bin/dino update --check | grep -q '^dino 9.9.9 is available' || return 1
+    # A changed archive, and another key.
+    cp "mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz" good.tar.xz
+    echo >>"mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz"
+    bin/dino update >out 2>&1 && return 1
+    grep -q "doesn't match its SHA256SUMS entry" out || { cat out; return 1; }
+    mv good.tar.xz "mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz"
+    DINO_UPDATE_PUBLIC_KEY=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3 bin/dino update >out 2>&1 && return 1
+    grep -q 'WrongKey' out || { cat out; return 1; }
+    [[ $(bin/dino version) == "$version" ]] || return 1
+    bin/dino update | grep -q '^cleaned$' || return 1
+    [[ $(bin/dino version) == 'dino 9.9.9' ]] || return 1
+    # The old file's mode, not 0777 (chmod skips the umask).
+    [[ $(stat -c %a bin/dino 2>/dev/null || stat -f %Lp bin/dino) == 700 ]] || return 1
+
+    # --source: the newest release tag, not a prerelease.
+    git init -q src && cd src || return 1
+    printf 'const std = @import("std");\npub fn build(b: *std.Build) void {\n    _ = b.option(bool, "release", "");\n    b.getInstallStep().dependOn(&b.addInstallBinFile(b.path("dino"), "dino").step);\n}\n' >build.zig
+    for v in 9.9.8 9.9.9 10.0.0-rc1; do
+        stub "$v" >dino && chmod +x dino && git add -A &&
+            git -c user.name=t -c user.email=t@t commit -qm "$v" && git tag "v$v" || return 1
+    done
+    cd .. && fresh
+    DINO_UPDATE_GIT=file://$work/update/src bin/dino update >/dev/null 2>&1 || return 1
+    [[ $(bin/dino version) == 'dino 9.9.9' ]]
 }
 
 # init -C <dir> works from <dir>, as -C does elsewhere.

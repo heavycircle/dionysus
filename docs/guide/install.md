@@ -72,6 +72,44 @@ zig build -Drelease --prefix ~/.local     # installs ~/.local/bin/dino
 
 Nightly builds of `main` are on the [nightly release](https://github.com/heavycircle/dionysus/releases/tag/nightly).
 
+## Updating
+
+`dino update` replaces dino with the newest release, then runs `dino cache clean`, which removes the SDK the old version unpacked:
+
+```sh
+dino update --check            # only say whether there is a newer release
+dino update                    # install it
+dino update --version 1.6.0    # install that one, an older one included
+```
+
+Before anything is replaced:
+
+- **Signature:** `SHA256SUMS` must be signed with dino's release key (minisign, as Zig's own releases are), and the archive must match it. A mirror can serve releases but can't forge them. Releases before 1.6.0 aren't signed, so `dino update` can't install them.
+- **The new dino must run:** it has to report the version it was downloaded as. It's written next to the old one and renamed over it, so an interrupted update leaves the old one in place. The old file's permissions are kept.
+- **Refused:** a dino that a package manager installed (Nix, Homebrew), and one in a directory you can't write to. Update those the way they were installed. In the [Docker image](#the-docker-image), pull a newer image instead.
+
+### From a mirror
+
+`DINO_UPDATE_URL` points at another copy of the releases, laid out as on GitHub: the newest release in `latest/download/`, every release in `download/v<version>/`, each with its archives, `SHA256SUMS` and `SHA256SUMS.minisig`. A `file://` URL reads a folder, such as a share on a network without internet access:
+
+```sh
+export DINO_UPDATE_URL=https://mirror.example.com/dino/releases
+export DINO_UPDATE_URL=file:///mnt/share/dino   # /mnt/share/dino/latest/download/SHA256SUMS, ...
+```
+
+Copy the files as they are: the signature covers `SHA256SUMS`, and `SHA256SUMS` covers the archives. `HTTPS_PROXY` and `NO_PROXY` are followed, and `SSL_CERT_FILE` replaces the system's CA certificates, for a proxy that inspects TLS. An organization that builds and signs its own releases sets `DINO_UPDATE_PUBLIC_KEY` to its minisign public key.
+
+### Building from source
+
+For a mirror of the repository without its releases, such as a GitLab copy, `dino update --source` builds a tag instead. It takes the newest `vX.Y.Z` tag of `DINO_UPDATE_GIT` (by default this repository on GitHub, and setting it implies `--source`), clones it and runs `zig build -Drelease`. It needs git and zig on `PATH`, and takes about a minute:
+
+```sh
+export DINO_UPDATE_GIT=https://gitlab.example.com/mirrors/dionysus.git
+dino update
+```
+
+Nothing is signed on this path: the git server is trusted as it is for any clone.
+
 ## Shell completions
 
 Tab completion for bash, fish and zsh covers dino's commands, each command's options, target names, and the C and C++ files in the folder:
@@ -165,14 +203,17 @@ All required tools found.
 
 ## Environment variables
 
-| Variable            | Effect                                                                                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DINO_HOME`         | Where `dino` keeps its unpacked SDK. Default: `$XDG_CACHE_HOME/dino` or `~/.cache/dino` (`~/Library/Caches/dino` on macOS, `%LOCALAPPDATA%\dino` on Windows). |
-| `DINO_SDK_PATH`     | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                                            |
-| `DINO_SDK_PREBUILT` | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)).                 |
-| `DINO_LIBRARY_PATH` | [Organization libraries](libraries.md) every project can link.                                                                                                |
-| `NO_COLOR`          | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                                  |
-| `CLICOLOR_FORCE`    | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.                             |
-| `CFLAGS`            | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                                       |
+| Variable                 | Effect                                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DINO_HOME`              | Where `dino` keeps its unpacked SDK. Default: `$XDG_CACHE_HOME/dino` or `~/.cache/dino` (`~/Library/Caches/dino` on macOS, `%LOCALAPPDATA%\dino` on Windows). |
+| `DINO_SDK_PATH`          | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                                            |
+| `DINO_SDK_PREBUILT`      | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)).                 |
+| `DINO_LIBRARY_PATH`      | [Organization libraries](libraries.md) every project can link.                                                                                                |
+| `DINO_UPDATE_URL`        | Where [`dino update`](#updating) finds releases. Default: `https://github.com/heavycircle/dionysus/releases`.                                                 |
+| `DINO_UPDATE_GIT`        | A git repository whose tags `dino update` builds instead of downloading releases ([From source](#building-from-source)).                                      |
+| `DINO_UPDATE_PUBLIC_KEY` | The minisign public key releases must be signed with, in place of dino's own.                                                                                 |
+| `NO_COLOR`               | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                                  |
+| `CLICOLOR_FORCE`         | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.                             |
+| `CFLAGS`                 | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                                       |
 
 Next: [your first project](first-project.md).
