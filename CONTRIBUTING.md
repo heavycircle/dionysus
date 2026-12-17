@@ -668,10 +668,12 @@ image is pushed, and last the GitHub Release is published:
 `SHA256SUMS` is signed with [minisign](https://jedisct1.github.io/minisign/), and `dino update` installs only what verifies against `cli/update.pub`, the public key built into dino. The secret key is the `MINISIGN_SECRET_KEY` repository secret, unencrypted, since the workflow can't type a password; the release fails without it. To make a key pair, once, on a trusted machine:
 
 ```sh
-minisign -G -W -p update.pub -s release.key   # -W: no password
-cp update.pub cli/update.pub                  # commit it
+minisign -G -E -W -p update.pub -s release.key   # -E: Ed25519, -W: no password
+cp update.pub cli/update.pub                     # commit it
 gh secret set MINISIGN_SECRET_KEY < release.key
 ```
+
+dino verifies Ed25519 signatures only: minisign 2.0 makes SLH-DSA keys unless given `-E`, and Zig's standard library has no SLH-DSA. minisign 0.12 and earlier have no `-E`: leave it out, their keys are always Ed25519.
 
 Keep `release.key` offline as the backup. Replacing the key means every dino built with the old `cli/update.pub` refuses the new releases: users of those update once with `DINO_UPDATE_PUBLIC_KEY` set to the new key, or reinstall.
 
