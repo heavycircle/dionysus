@@ -26,13 +26,18 @@ pub fn currentName(ctx: *Ctx) []const u8 {
 
 /// Root of dino's per-user state: $DINO_HOME, else the platform cache directory.
 pub fn home(ctx: *Ctx) Ctx.Error![]const u8 {
+    return knownHome(ctx) orelse ctx.fail("cannot locate a cache directory; set DINO_HOME", .{});
+}
+
+/// `home`, or null without a message.
+pub fn knownHome(ctx: *Ctx) ?[]const u8 {
     if (nonEmpty(ctx.env.get("DINO_HOME"))) |dir| return dir;
     const base = switch (builtin.os.tag) {
         .windows => nonEmpty(ctx.env.get("LOCALAPPDATA")),
         .macos => if (nonEmpty(ctx.env.get("HOME"))) |h| ctx.join(&.{ h, "Library", "Caches" }) else null,
         else => nonEmpty(ctx.env.get("XDG_CACHE_HOME")) orelse
             if (nonEmpty(ctx.env.get("HOME"))) |h| ctx.join(&.{ h, ".cache" }) else null,
-    } orelse return ctx.fail("cannot locate a cache directory; set DINO_HOME", .{});
+    } orelse return null;
     return ctx.join(&.{ base, "dino" });
 }
 

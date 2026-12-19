@@ -6,6 +6,7 @@ const build = @import("build.zig");
 const files = @import("../files.zig");
 const prebuilt = @import("../prebuilt.zig");
 const sdk_cache = @import("../sdk_cache.zig");
+const zig = @import("../zig.zig");
 
 pub const usage =
     \\Usage: dino cache [clean [--all]]
@@ -13,17 +14,19 @@ pub const usage =
     \\Show where dino keeps its cache (DINO_HOME, or the platform's cache
     \\folder) and what takes space in it, or clean it. It holds the SDK, unpacked
     \\once per dino version; the prebuilt SDK, built once per zig version, target
-    \\and build type; and the generated projects of single-file folders.
+    \\and build type; the Zig `dino update` fetched; and the generated projects
+    \\of single-file folders.
     \\
     \\    dino cache              Where the cache is, and the size of each part
     \\    dino cache clean        Remove what nothing uses any more: other dino
     \\                            versions' SDKs, other zig versions' prebuilt SDKs,
+    \\                            Zigs another dino fetched,
     \\                            projects of folders that are gone, and what
     \\                            interrupted commands left behind
     \\    dino cache clean --all  Remove everything of dino's, but what another
     \\                            dino may be using; the next command unpacks the
-    \\                            SDK again, and the next `dino cc` sets up its
-    \\                            flags again
+    \\                            SDK again, the next `dino cc` sets up its flags
+    \\                            again, and `dino update` fetches Zig again
     \\
     \\Options:
     \\    -h, --help          Show this message
@@ -71,7 +74,7 @@ const Item = struct {
 /// dino's, still at work.
 fn survey(ctx: *Ctx, home: []const u8) Ctx.Error![]const Item {
     const now = try clock(ctx, home);
-    const zig = build.zigVersion(ctx);
+    const zig_version = zig.foundVersion(ctx);
     const current = sdk_cache.currentName(ctx);
     var items: std.ArrayList(Item) = .empty;
 
@@ -94,7 +97,7 @@ fn survey(ctx: *Ctx, home: []const u8) Ctx.Error![]const Item {
                 const s = size(ctx, dir);
                 prebuilt_size += s;
                 // With no zig to ask, every set may still be the one in use.
-                const in_use = zig.len == 0 or std.mem.eql(u8, zig_dir["zig-".len..], prebuilt.safe(ctx, zig));
+                const in_use = zig_version.len == 0 or std.mem.eql(u8, zig_dir["zig-".len..], prebuilt.safe(ctx, zig_version));
                 // An unused set goes as a whole, leftovers included.
                 var leftovers: u64 = 0;
                 if (in_use) for (try list(ctx, dir)) |set| {
@@ -109,6 +112,18 @@ fn survey(ctx: *Ctx, home: []const u8) Ctx.Error![]const Item {
             }
             items.append(ctx.arena, .{ .kind = "sdk", .label = name, .path = path, .size = size(ctx, path) - prebuilt_size, .unused = false }) catch @panic("OOM");
         }
+    }
+
+    const zig_root = ctx.join(&.{ home, "zig" });
+    for (try list(ctx, zig_root)) |name| {
+        const path = ctx.join(&.{ zig_root, name });
+        if (isLeftover(name)) {
+            if (!try old(ctx, path, now)) continue;
+            items.append(ctx.arena, .{ .kind = "leftover", .label = name, .path = path, .size = size(ctx, path), .unused = true }) catch @panic("OOM");
+            continue;
+        }
+        _ = std.SemanticVersion.parse(name) catch continue;
+        items.append(ctx.arena, .{ .kind = "zig", .label = name, .path = path, .size = size(ctx, path), .unused = !std.mem.eql(u8, name, zig.version) }) catch @panic("OOM");
     }
 
     // `dino cc`'s flags for SDK checkouts (DINO_SDK_PATH), which have no
@@ -270,7 +285,7 @@ fn removeAll(ctx: *Ctx, home: []const u8) Ctx.Error!u8 {
         ctx.print("    removed  {s} {s} ({s})\n", .{ item.kind, item.label, build.formatSize(ctx.arena, item.size) });
         freed += item.size;
     }
-    for ([_][]const u8{ "sdk", "files", "cc" }) |part| Io.Dir.cwd().deleteDir(ctx.io, ctx.join(&.{ home, part })) catch {};
+    for ([_][]const u8{ "sdk", "zig", "files", "cc" }) |part| Io.Dir.cwd().deleteDir(ctx.io, ctx.join(&.{ home, part })) catch {};
     Io.Dir.cwd().deleteFile(ctx.io, ctx.join(&.{ home, ".dino-cache-clock" })) catch {};
     ctx.print("freed {s}\n", .{build.formatSize(ctx.arena, freed)});
     return 0;

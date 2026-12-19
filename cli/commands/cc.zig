@@ -15,6 +15,7 @@ const build = @import("build.zig");
 const prebuilt = @import("../prebuilt.zig");
 const sdk_cache = @import("../sdk_cache.zig");
 const targets = @import("../targets.zig");
+const zig = @import("../zig.zig");
 const Target = targets.Target;
 
 pub const usage =
@@ -102,15 +103,13 @@ fn run(ctx: *Ctx, raw: []const []const u8, language: Language) Ctx.Error!u8 {
         targets.resolve(n) catch return ctx.usage("unknown target '{s}' (see `dino targets`)", .{n})
     else
         targets.host() orelse return ctx.fail("no default target for this host; pass -target (see `dino targets`)", .{});
-    for ([_][]const u8{ "cmake", "zig" }) |tool| {
-        if (ctx.findProgram(tool) == null) return ctx.fail("{s} was not found on PATH (run `dino doctor`)", .{tool});
-    }
+    try build.requireTools(ctx);
 
     // Nothing to compile (--version, -dumpmachine, --help=...): zig answers
     // for the target alone.
     if (!hasInputs(user.items)) {
         var argv: std.ArrayList([]const u8) = .empty;
-        argv.appendSlice(ctx.arena, &.{ "zig", language.driver(), "-target", target.triple }) catch @panic("OOM");
+        argv.appendSlice(ctx.arena, &.{ zig.find(ctx).?, language.driver(), "-target", target.triple }) catch @panic("OOM");
         argv.appendSlice(ctx.arena, user.items) catch @panic("OOM");
         return ctx.exitWithLastStatus(try ctx.exec(argv.items, .{}));
     }
@@ -216,27 +215,27 @@ fn ensure(ctx: *Ctx, target: Target, mode: cmake.Mode, language: Language) Ctx.E
     defer ctx.restoreOut(stdout);
 
     const sdk = try sdk_cache.path(ctx);
-    const zig = build.zigVersion(ctx);
-    const set = try prebuilt.dir(ctx, sdk, zig, target, mode, true);
+    const zig_version = zig.foundVersion(ctx);
+    const set = try prebuilt.dir(ctx, sdk, zig_version, target, mode, true);
     const name = ctx.sprint("{s}-{s}.{s}", .{ target.triple, @tagName(mode), @tagName(language) });
     // Next to the prebuilt set it links, so `dino cache clean` treats both
     // alike; without one (DINO_SDK_PATH), in the cache by the SDK's path.
     const dir = if (set.len != 0)
         ctx.join(&.{ std.fs.path.dirname(set).?, name })
     else
-        ctx.join(&.{ try sdk_cache.home(ctx), "cc", ctx.sprint("{x:0>16}", .{std.hash.Wyhash.hash(0, ctx.sprint("{s}\x00{s}", .{ sdk, zig }))}), name });
+        ctx.join(&.{ try sdk_cache.home(ctx), "cc", ctx.sprint("{x:0>16}", .{std.hash.Wyhash.hash(0, ctx.sprint("{s}\x00{s}", .{ sdk, zig_version }))}), name });
     const src = ctx.join(&.{ dir, "src" });
     const build_dir = ctx.join(&.{ dir, "build" });
     const cfg: cmake.Config = .{
         .source_dir = src,
         .build_dir = build_dir,
         .sdk = sdk,
-        .zig = zig,
+        .zig = zig_version,
         .prebuilt = set,
         .target = target,
         .mode = mode,
     };
-    const key = ctx.sprint("{s} {s} {s}", .{ cmake.stamp(ctx, cfg), cmake.sdkIdentity(ctx, cfg), zig });
+    const key = ctx.sprint("{s} {s} {s}", .{ cmake.stamp(ctx, cfg), cmake.sdkIdentity(ctx, cfg), zig_version });
 
     const cwd = Io.Dir.cwd();
     if (saved(ctx, dir, key)) |f| return f;
