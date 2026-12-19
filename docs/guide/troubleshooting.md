@@ -5,10 +5,13 @@ messages you're most likely to meet, what they mean, and what to do.
 
 ## Setup
 
-**``zig was not found on PATH (run `dino doctor`)``**, or the same for `cmake`
+**``zig was not found: `dino update` fetches Zig 0.17.1 (see `dino doctor`)``**
 
-Install it ([Installing](install.md)) and make sure the directory is on `PATH` in the shell that
-runs `dino`. Zig is an archive, not an installer: add its directory to `PATH` yourself.
+Run `dino update`: it downloads the Zig this dino builds with into dino's cache ([Installing](install.md)). `dino cache clean --all` removes it too.
+
+**``cmake was not found on PATH (run `dino doctor`)``**
+
+Install it ([Installing](install.md)) and make sure the directory is on `PATH` in the shell that runs `dino`.
 
 **`neither ninja nor make was found on PATH`**
 

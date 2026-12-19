@@ -2,8 +2,7 @@
 
 There are two ways to get a working setup. Pick one:
 
-- [**A release binary**](#a-release-binary) plus Zig and CMake on your machine. Builds run natively,
-  and the editor integration works out of the box.
+- [**A release binary**](#a-release-binary) plus CMake on your machine. Builds run natively, and the editor integration works out of the box.
 - [**The Docker image**](#the-docker-image), which has everything, including the runners for foreign
   targets. Nothing to install but Docker.
 
@@ -19,6 +18,7 @@ your `PATH`:
 sha256sum --check --ignore-missing SHA256SUMS   # SHA256SUMS is attached to the same release
 tar -xJf dino-<version>-x86_64-linux.tar.xz
 install -m755 dino-<version>-x86_64-linux/dino ~/.local/bin/
+dino update                                     # fetches the Zig this dino builds with
 ```
 
 To check that an archive was built by this repository's release workflow from the tagged commit, not only that it downloaded whole, verify its provenance attestation with the [GitHub CLI](https://cli.github.com/): `gh attestation verify dino-<version>-x86_64-linux.tar.xz -R heavycircle/dionysus`. Releases from 1.0 on have one (see [SECURITY.md](../../SECURITY.md)).
@@ -35,23 +35,23 @@ xattr -d com.apple.quarantine dino-<version>-aarch64-macos.tar.xz   # only after
 tar -xJf dino-<version>-aarch64-macos.tar.xz
 mkdir -p ~/.local/bin
 install -m755 dino-<version>-aarch64-macos/dino ~/.local/bin/
+dino update
 ```
 
 - **`PATH`:** a stock Mac has no `~/.local/bin`, and it isn't on `PATH`: add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc`, or install to a directory that is.
 - **Quarantine:** dino isn't notarized by Apple. A browser marks what it downloads, `tar` passes the mark on to `dino`, and macOS then refuses to start it: a dialog says it can't be verified, and the shell prints `Killed: 9`. Removing the mark from the archive before unpacking, as above, prevents that. A download with `curl` isn't marked, and there `xattr` only says "No such xattr".
-- **Tools:** Zig 0.17.1 from [ziglang.org](https://ziglang.org/download/), and `brew install cmake ninja`.
+- **Tools:** `brew install cmake ninja`; `dino update` fetches Zig.
 - **Running other targets:** `macos-x86_64` runs on Apple silicon through Rosetta (`softwareupdate --install-rosetta --agree-to-license`), and `win64` through Homebrew's wine (`brew install --cask wine-stable`); `win32` can't run on a Mac. The Linux targets only build: qemu on macOS emulates whole machines, not single programs. Run them in [the Docker image](#the-docker-image).
 
-`dino` drives two tools that must be on your `PATH`:
+`dino` drives these tools:
 
 | Tool                                 | Version       | Why                                                                                     |
 | ------------------------------------ | ------------- | --------------------------------------------------------------------------------------- |
-| [Zig](https://ziglang.org/download/) | 0.17.1        | its bundled clang, musl and MinGW-w64 are the compiler and C libraries for every target |
+| [Zig](https://ziglang.org/download/) | 0.17          | its bundled clang, musl and MinGW-w64 are the compiler and C libraries for every target |
 | [CMake](https://cmake.org/download/) | 3.20 or newer | projects are ordinary CMake projects                                                    |
 | [Ninja](https://ninja-build.org/)    | any           | optional on Linux (`make` works too, more slowly); required on Windows                  |
 
-Zig ships as an archive: unpack it anywhere and add the directory to `PATH`. Most distributions
-package CMake and Ninja (`apt install cmake ninja-build`).
+Most distributions package CMake and Ninja (`apt install cmake ninja-build`); they must be on `PATH`. Zig doesn't have to be: each dino builds with the Zig it was built with, and `dino update` downloads that Zig into dino's cache (`DINO_HOME`) when the `zig` dino would run is another version. The download must be signed with Zig's own key (minisign) and named as the file it was signed as. A `zig` on `PATH` of the same minor version (0.17.x) is used as it is, and nothing is downloaded: the [Docker image](#the-docker-image) has one. Zig is about 60 MB to download and 360 MB unpacked.
 
 To run binaries for other targets, `dino run` and `dino test` also need:
 
@@ -74,7 +74,7 @@ Nightly builds of `main` are on the [nightly release](https://github.com/heavyci
 
 ## Updating
 
-`dino update` replaces dino with the newest release, then runs `dino cache clean`, which removes the SDK the old version unpacked:
+`dino update` replaces dino with the newest release, fetches the Zig the new one builds with if it differs, then runs `dino cache clean`, which removes the SDK and the Zig the old version used:
 
 ```sh
 dino update --check            # only say whether there is a newer release
@@ -85,7 +85,7 @@ dino update --version 1.6.0    # install that one, an older one included
 Before anything is replaced:
 
 - **Signature:** `SHA256SUMS` must be signed with dino's release key (minisign, as Zig's own releases are), and the archive must match it. A mirror can serve releases but can't forge them. Releases before 1.6.0 aren't signed, so `dino update` can't install them.
-- **The new dino must run:** it has to report the version it was downloaded as. It's written next to the old one and renamed over it, so an interrupted update leaves the old one in place. The old file's permissions are kept.
+- **The new dino must run:** it has to report the version it was downloaded as, and fetch its Zig. It's written next to the old one and renamed over it, so an interrupted update leaves the old one in place. The old file's permissions are kept.
 - **Refused:** a dino that a package manager installed (Nix, Homebrew), and one in a directory you can't write to. Update those the way they were installed. In the [Docker image](#the-docker-image), pull a newer image instead.
 
 ### From a mirror
@@ -97,11 +97,11 @@ export DINO_UPDATE_URL=https://mirror.example.com/dino/releases
 export DINO_UPDATE_URL=file:///mnt/share/dino   # /mnt/share/dino/latest/download/SHA256SUMS, ...
 ```
 
-Copy the files as they are: the signature covers `SHA256SUMS`, and `SHA256SUMS` covers the archives. `HTTPS_PROXY` and `NO_PROXY` are followed, and `SSL_CERT_FILE` replaces the system's CA certificates, for a proxy that inspects TLS. An organization that builds and signs its own releases sets `DINO_UPDATE_PUBLIC_KEY` to its minisign public key.
+Copy the files as they are: the signature covers `SHA256SUMS`, and `SHA256SUMS` covers the archives. Zig comes from `DINO_ZIG_URL`, laid out like `https://ziglang.org/download` (`0.17.1/zig-x86_64-linux-0.17.1.tar.xz` and its `.minisig`), so a mirror without internet access holds both. `HTTPS_PROXY` and `NO_PROXY` are followed, and `SSL_CERT_FILE` replaces the system's CA certificates, for a proxy that inspects TLS. An organization that builds and signs its own releases sets `DINO_UPDATE_PUBLIC_KEY` to its minisign public key.
 
 ### Building from source
 
-For a mirror of the repository without its releases, such as a GitLab copy, `dino update --source` builds a tag instead. It takes the newest `vX.Y.Z` tag of `DINO_UPDATE_GIT` (by default this repository on GitHub, and setting it implies `--source`), clones it and runs `zig build -Drelease`. It needs git and zig on `PATH`, and takes about a minute:
+For a mirror of the repository without its releases, such as a GitLab copy, `dino update --source` builds a tag instead. It takes the newest `vX.Y.Z` tag of `DINO_UPDATE_GIT` (by default this repository on GitHub, and setting it implies `--source`), clones it and runs `zig build -Drelease`. It needs git on `PATH` and a zig (the one `dino update` fetched will do), and takes about a minute:
 
 ```sh
 export DINO_UPDATE_GIT=https://gitlab.example.com/mirrors/dionysus.git
@@ -203,17 +203,18 @@ All required tools found.
 
 ## Environment variables
 
-| Variable                 | Effect                                                                                                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DINO_HOME`              | Where `dino` keeps its unpacked SDK. Default: `$XDG_CACHE_HOME/dino` or `~/.cache/dino` (`~/Library/Caches/dino` on macOS, `%LOCALAPPDATA%\dino` on Windows). |
-| `DINO_SDK_PATH`          | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                                            |
-| `DINO_SDK_PREBUILT`      | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)).                 |
-| `DINO_LIBRARY_PATH`      | [Organization libraries](libraries.md) every project can link.                                                                                                |
-| `DINO_UPDATE_URL`        | Where [`dino update`](#updating) finds releases. Default: `https://github.com/heavycircle/dionysus/releases`.                                                 |
-| `DINO_UPDATE_GIT`        | A git repository whose tags `dino update` builds instead of downloading releases ([From source](#building-from-source)).                                      |
-| `DINO_UPDATE_PUBLIC_KEY` | The minisign public key releases must be signed with, in place of dino's own.                                                                                 |
-| `NO_COLOR`               | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                                  |
-| `CLICOLOR_FORCE`         | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.                             |
-| `CFLAGS`                 | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                                       |
+| Variable                 | Effect                                                                                                                                                                                          |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DINO_HOME`              | Where `dino` keeps its unpacked SDK and the Zig `dino update` fetches. Default: `$XDG_CACHE_HOME/dino` or `~/.cache/dino` (`~/Library/Caches/dino` on macOS, `%LOCALAPPDATA%\dino` on Windows). |
+| `DINO_SDK_PATH`          | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                                                                              |
+| `DINO_SDK_PREBUILT`      | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)).                                                   |
+| `DINO_LIBRARY_PATH`      | [Organization libraries](libraries.md) every project can link.                                                                                                                                  |
+| `DINO_UPDATE_URL`        | Where [`dino update`](#updating) finds releases. Default: `https://github.com/heavycircle/dionysus/releases`.                                                                                   |
+| `DINO_UPDATE_GIT`        | A git repository whose tags `dino update` builds instead of downloading releases ([From source](#building-from-source)).                                                                        |
+| `DINO_UPDATE_PUBLIC_KEY` | The minisign public key releases must be signed with, in place of dino's own.                                                                                                                   |
+| `DINO_ZIG_URL`           | Where `dino update` downloads Zig ([From a mirror](#from-a-mirror)). Default: `https://ziglang.org/download`.                                                                                   |
+| `NO_COLOR`               | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                                                                    |
+| `CLICOLOR_FORCE`         | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.                                                               |
+| `CFLAGS`                 | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                                                                         |
 
 Next: [your first project](first-project.md).
