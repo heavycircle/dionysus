@@ -6,6 +6,7 @@ const Ctx = @import("../Ctx.zig");
 const Args = @import("../Args.zig");
 const minisign = @import("../minisign.zig");
 const sdk_cache = @import("../sdk_cache.zig");
+const zig = @import("../zig.zig");
 
 pub const usage =
     \\Usage: dino update [--check] [--version <version>] [--source]
@@ -16,13 +17,19 @@ pub const usage =
     \\a mirror can serve releases but not forge them. The new dino must run
     \\before it replaces this one.
     \\
+    \\Each dino builds with the Zig it was built with. When the zig it would run
+    \\(see `dino doctor`) is another version, `dino update` downloads that Zig
+    \\from DINO_ZIG_URL into ~/.local/share/dino/zig, checked against Zig's
+    \\signature, whether or not there is a newer dino, and removes the other
+    \\Zigs there. A new dino fetches its own Zig before it replaces this one.
+    \\
     \\Releases come from DINO_UPDATE_URL, laid out like GitHub's: the newest in
     \\latest/download/, the others in download/v<version>/. A file:// URL reads a
     \\folder, such as a share on a network without internet access.
     \\
     \\With --source, or when DINO_UPDATE_GIT is set, the newest vX.Y.Z tag of a
     \\git repository is built with zig instead, for a mirror of the repository
-    \\that has no releases. git and zig must be on PATH; the git server is
+    \\that has no releases. It needs git on PATH and a zig; the git server is
     \\trusted as it is for a clone.
     \\
     \\Options:
@@ -38,12 +45,17 @@ pub const usage =
     \\                            (default: https://github.com/heavycircle/dionysus.git)
     \\    DINO_UPDATE_PUBLIC_KEY  The minisign public key releases are signed with,
     \\                            for an organization that signs its own builds
+    \\    DINO_ZIG_URL            Where Zig releases are, laid out like the default:
+    \\                            https://ziglang.org/download
     \\    HTTPS_PROXY, SSL_CERT_FILE  A proxy, and CA certificates in place of the system's
     \\
 ;
 
 const default_url = "https://github.com/heavycircle/dionysus/releases";
 const default_git = "https://github.com/heavycircle/dionysus.git";
+const default_zig_url = "https://ziglang.org/download";
+/// What Zig's releases are signed with, as https://ziglang.org/download shows it.
+const zig_key = "RWSGOq2NVecA2UPNdBUZykf1CCb147pkmdtYxgb3Ti+JO/wCYvhbAb/U";
 /// The public half of the key release.yml signs SHA256SUMS with.
 const release_key = @embedFile("../update.pub");
 const exe_suffix = if (builtin.os.tag == .windows) ".exe" else "";
@@ -78,17 +90,20 @@ pub fn main(ctx: *Ctx, argv: []const []const u8) Ctx.Error!u8 {
     if (!check) try checkReplaceable(ctx, exe);
 
     var fetcher: Fetcher = .{ .ctx = ctx };
+    // Asked for itself, as `install` asks a new dino: nothing to look up.
+    if (!check and wanted != null and std.mem.eql(u8, wanted.?, current)) {
+        try ensureZig(ctx, &fetcher);
+        ctx.print("dino {s} is installed already\n", .{current});
+        return 0;
+    }
     const found: Found = if (source) try newestTag(ctx, wanted) else try newestRelease(ctx, &fetcher, wanted);
     if (wanted == null and !isNewer(found.version, current)) {
+        if (!check) try ensureZig(ctx, &fetcher);
         ctx.print("dino {s} is up to date (the newest {s} is {s})\n", .{ current, if (source) "tag" else "release", found.version });
         return 0;
     }
     if (check) {
         ctx.print("dino {s} is available (this is {s}); `dino update` installs it\n", .{ found.version, current });
-        return 0;
-    }
-    if (std.mem.eql(u8, found.version, current)) {
-        ctx.print("dino {s} is installed already\n", .{current});
         return 0;
     }
 
@@ -97,6 +112,7 @@ pub fn main(ctx: *Ctx, argv: []const []const u8) Ctx.Error!u8 {
     cwd.deleteTree(ctx.io, work) catch {};
     defer cwd.deleteTree(ctx.io, work) catch {};
     cwd.createDirPath(ctx.io, work) catch |e| return ctx.fail("creating {s}: {t}", .{ work, e });
+    if (source) try ensureZig(ctx, &fetcher);
     const new = if (source) try buildTag(ctx, found, work) else try download(ctx, &fetcher, found, work);
 
     try install(ctx, exe, new, found.version);
@@ -130,6 +146,71 @@ fn checkReplaceable(ctx: *Ctx, exe: []const u8) Ctx.Error!void {
     cwd.deleteFile(ctx.io, probe) catch {};
     // What a previous update on Windows renamed aside.
     if (builtin.os.tag == .windows) cwd.deleteFile(ctx.io, ctx.sprint("{s}.old", .{exe})) catch {};
+}
+
+/// Fetches the Zig this dino needs into zig.dir, unless the zig it would run
+/// is that version already, then removes the other Zigs in zig.root.
+fn ensureZig(ctx: *Ctx, fetcher: *Fetcher) Ctx.Error!void {
+    if (!zig.versionOk(zig.foundVersion(ctx))) try fetchZig(ctx, fetcher);
+    const root = zig.root(ctx) orelse return;
+    var dir = Io.Dir.cwd().openDir(ctx.io, root, .{ .iterate = true }) catch return;
+    defer dir.close(ctx.io);
+    // Named first: deleting while iterating may skip entries.
+    var others: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (it.next(ctx.io) catch null) |entry| {
+        if (std.mem.eql(u8, entry.name, zig.version)) continue;
+        others.append(ctx.arena, ctx.arena.dupe(u8, entry.name) catch @panic("OOM")) catch @panic("OOM");
+    }
+    for (others.items) |name| dir.deleteTree(ctx.io, name) catch |e| ctx.warn("removing {s}: {t}", .{ ctx.join(&.{ root, name }), e });
+}
+
+fn fetchZig(ctx: *Ctx, fetcher: *Fetcher) Ctx.Error!void {
+    const folder = "zig-" ++ platform ++ "-" ++ zig.version;
+    const name = folder ++ if (builtin.os.tag == .windows) ".zip" else ".tar.xz";
+    const base = std.mem.trimEnd(u8, nonEmpty(ctx.env.get("DINO_ZIG_URL")) orelse default_zig_url, "/");
+    const url = ctx.sprint("{s}/{s}/{s}", .{ base, zig.version, name });
+    ctx.step("downloading {s}", .{url});
+    const bytes = try fetcher.get(url);
+    const sig = try fetcher.get(ctx.sprint("{s}.minisig", .{url}));
+    const key = minisign.PublicKey.parse(zig_key) catch unreachable;
+    const trusted = minisign.verify(key, sig, bytes) catch |e|
+        return ctx.fail("{s} isn't signed with Zig's key ({t}): not installing it", .{ url, e });
+    // The file name is signed too, so a mirror can't pass another Zig off as this one.
+    if (!signs(trusted, name)) return ctx.fail("{s}'s signature is for another file: not installing it", .{url});
+
+    const dest = try zig.dir(ctx);
+    const cwd = Io.Dir.cwd();
+    var suffix: [8]u8 = undefined;
+    ctx.io.random(&suffix);
+    const tmp = ctx.sprint("{s}.tmp-{x}", .{ dest, &suffix });
+    defer cwd.deleteTree(ctx.io, tmp) catch {};
+    cwd.createDirPath(ctx.io, tmp) catch |e| return ctx.fail("creating {s}: {t}", .{ tmp, e });
+    var out = cwd.openDir(ctx.io, tmp, .{}) catch |e| return ctx.fail("opening {s}: {t}", .{ tmp, e });
+    defer out.close(ctx.io);
+    unpack(ctx, bytes, out, tmp) catch |e| return ctx.fail("unpacking {s}: {t}", .{ url, e });
+    // Only one that doesn't answer `zig version` can be there already.
+    cwd.deleteTree(ctx.io, dest) catch {};
+    Io.Dir.rename(cwd, ctx.join(&.{ tmp, folder }), cwd, dest, ctx.io) catch |e|
+        return ctx.fail("installing Zig to {s}: {t}", .{ dest, e });
+}
+
+/// Whether a minisign trusted comment (`timestamp:…<tab>file:<name><tab>hashed`) is for `name`.
+fn signs(trusted: []const u8, name: []const u8) bool {
+    var fields = std.mem.splitScalar(u8, trusted, '\t');
+    while (fields.next()) |field| {
+        if (std.mem.startsWith(u8, field, "file:") and std.mem.eql(u8, field["file:".len..], name)) return true;
+    }
+    return false;
+}
+
+test signs {
+    const trusted = "timestamp:1793729090\tfile:zig-x86_64-linux-0.17.1.tar.xz\thashed";
+    try std.testing.expect(signs(trusted, "zig-x86_64-linux-0.17.1.tar.xz"));
+    try std.testing.expect(!signs(trusted, "zig-x86_64-linux-0.17.0.tar.xz"));
+    try std.testing.expect(!signs(trusted, "zig-x86_64-linux-0.17.1.tar"));
+    try std.testing.expect(!signs("timestamp:1", "zig-x86_64-linux-0.17.1.tar.xz"));
+    _ = try minisign.PublicKey.parse(zig_key);
 }
 
 fn newestRelease(ctx: *Ctx, fetcher: *Fetcher, wanted: ?[]const u8) Ctx.Error!Found {
@@ -254,7 +335,7 @@ test pickTag {
 
 fn buildTag(ctx: *Ctx, found: Found, work: []const u8) Ctx.Error![]const u8 {
     const git = ctx.findProgram("git") orelse return ctx.fail("--source needs git on PATH", .{});
-    const zig = ctx.findProgram("zig") orelse return ctx.fail("--source needs zig on PATH", .{});
+    const zig_exe = zig.find(ctx) orelse return ctx.fail("--source needs zig", .{});
     const src = ctx.join(&.{ work, "src" });
     ctx.step("cloning v{s} of {s}", .{ found.version, found.url });
     const tag = ctx.sprint("v{s}", .{found.version});
@@ -262,7 +343,7 @@ fn buildTag(ctx: *Ctx, found: Found, work: []const u8) Ctx.Error![]const u8 {
         return ctx.fail("cloning {s} of {s} failed", .{ tag, found.url });
     ctx.step("building dino {s}", .{found.version});
     const prefix = ctx.join(&.{ work, "out" });
-    if (try ctx.exec(&.{ zig, "build", "-Drelease", "--prefix", prefix }, .{ .cwd = src }) != 0)
+    if (try ctx.exec(&.{ zig_exe, "build", "-Drelease", "--prefix", prefix }, .{ .cwd = src }) != 0)
         return ctx.fail("building {s} failed", .{tag});
     return ctx.join(&.{ prefix, "bin", "dino" ++ exe_suffix });
 }
@@ -275,6 +356,11 @@ fn install(ctx: *Ctx, exe: []const u8, new: []const u8, version: []const u8) Ctx
     const said = std.mem.trim(u8, ran.stdout, " \r\n");
     if (ran.code != 0 or !std.mem.eql(u8, said, ctx.sprint("dino {s}", .{version})))
         return ctx.fail("the new dino doesn't run here or isn't {s} (it says '{s}'); this one is unchanged", .{ version, said });
+    // Only the new dino knows which Zig it needs.
+    ctx.step("fetching the Zig dino {s} needs", .{version});
+    const fetched = try ctx.capture(&.{ new, "update", "--version", version });
+    if (fetched.code != 0)
+        return ctx.fail("the new dino couldn't fetch its Zig; this one is unchanged:\n{s}", .{std.mem.trimEnd(u8, fetched.stderr, "\r\n")});
 
     const cwd = Io.Dir.cwd();
     const staged = ctx.sprint("{s}.new", .{exe});

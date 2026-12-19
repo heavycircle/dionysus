@@ -9,6 +9,7 @@ const cache = @import("cache.zig");
 const completions = @import("completions.zig");
 const libraries = @import("../libraries.zig");
 const targets = @import("../targets.zig");
+const zig = @import("../zig.zig");
 
 pub const usage =
     \\Usage: dino doctor
@@ -22,9 +23,6 @@ pub const usage =
 ;
 
 const min_cmake: std.SemanticVersion = .{ .major = 3, .minor = 20, .patch = 0 };
-/// The Zig that built dino is the one it is developed and tested with
-/// (minimum_zig_version in build.zig.zon).
-const tested_zig = builtin.zig_version;
 
 pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     for (raw) |arg| {
@@ -37,21 +35,21 @@ pub fn main(ctx: *Ctx, raw: []const []const u8) Ctx.Error!u8 {
     var problems: usize = 0;
 
     ctx.print("Required:\n", .{});
-    if (ctx.findProgram("zig")) |zig| {
-        if (versionOf(ctx, &.{ zig, "version" })) |version| {
+    if (zig.find(ctx)) |exe| {
+        if (versionOf(ctx, &.{ exe, "version" })) |version| {
             const line = firstLine(version);
-            const ok = zigVersionOk(line);
+            const ok = zig.versionOk(line);
             report(ctx, ok, "zig", if (ok)
-                ctx.sprint("{s} ({s})", .{ line, zig })
+                ctx.sprint("{s} ({s})", .{ line, exe })
             else
-                ctx.sprint("{s} ({s}); dino needs Zig {d}.{d}", .{ line, zig, tested_zig.major, tested_zig.minor }));
+                ctx.sprint("{s} ({s}); dino needs Zig {s}, which `dino update` fetches", .{ line, exe, zig.wanted }));
             if (!ok) problems += 1;
         } else {
-            report(ctx, false, "zig", ctx.sprint("{s} is there, but `zig version` failed", .{zig}));
+            report(ctx, false, "zig", ctx.sprint("{s} is there, but `zig version` failed", .{exe}));
             problems += 1;
         }
     } else {
-        report(ctx, false, "zig", "not found; download from https://ziglang.org/download/");
+        report(ctx, false, "zig", ctx.sprint("not found; `dino update` fetches Zig {s}", .{zig.version}));
         problems += 1;
     }
     if (ctx.findProgram("cmake")) |cmake| {
@@ -195,28 +193,6 @@ fn versionOf(ctx: *Ctx, argv: []const []const u8) ?[]const u8 {
 
 fn firstLine(text: []const u8) []const u8 {
     return text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len];
-}
-
-/// `zig version` prints "0.17.1", or "0.18.0-dev.123+abcdef" for a development
-/// build. Zig changes its language and build system between minor versions,
-/// so another minor version is not expected to work; a patch release is.
-fn zigVersionOk(line: []const u8) bool {
-    const v = std.SemanticVersion.parse(line) catch return false;
-    return v.major == tested_zig.major and v.minor == tested_zig.minor and v.pre == null;
-}
-
-test zigVersionOk {
-    var buffer: [32]u8 = undefined;
-    const same = try std.fmt.bufPrint(&buffer, "{d}.{d}.{d}", .{ tested_zig.major, tested_zig.minor, tested_zig.patch });
-    try std.testing.expect(zigVersionOk(same));
-    const patched = try std.fmt.bufPrint(&buffer, "{d}.{d}.{d}", .{ tested_zig.major, tested_zig.minor, tested_zig.patch + 1 });
-    try std.testing.expect(zigVersionOk(patched));
-    const next = try std.fmt.bufPrint(&buffer, "{d}.{d}.0", .{ tested_zig.major, tested_zig.minor + 1 });
-    try std.testing.expect(!zigVersionOk(next));
-    const dev = try std.fmt.bufPrint(&buffer, "{d}.{d}.0-dev.12+abcdef123", .{ tested_zig.major, tested_zig.minor });
-    try std.testing.expect(!zigVersionOk(dev));
-    try std.testing.expect(!zigVersionOk(""));
-    try std.testing.expect(!zigVersionOk("zig: command failed"));
 }
 
 /// Parses "cmake version 3.31.6" (and vendor suffixes like "-dirty").

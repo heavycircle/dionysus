@@ -58,8 +58,9 @@ if(ZIG_TARGET MATCHES "windows")
     string(APPEND dino_target_flags ";-D_FILE_OFFSET_BITS=64;-D_POSIX_THREAD_SAFE_FUNCTIONS=200112L")
 endif()
 
-# One zig, found once: the compiler and the tool wrappers below name it by
-# path, so a build started with another PATH (an IDE, a CI step) still uses it.
+# One zig, found once (or given by dino): the compiler and the tool wrappers
+# below name it by path, so a build started with another PATH (an IDE, a CI
+# step) still uses it.
 find_program(DINO_ZIG zig REQUIRED)
 
 # The target rides along with the compiler command rather than CMAKE_C_FLAGS,
@@ -106,7 +107,7 @@ dino_zig_tool(rc CMAKE_RC_COMPILER)
 # without the cache, so pass the target on, or every check runs against the
 # default target. They link a real executable: compiling alone would find any
 # function, since the check declares it itself.
-list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ZIG_TARGET DINO_DYNAMIC)
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ZIG_TARGET DINO_DYNAMIC DINO_ZIG)
 
 # Statically link where zig can: musl and MinGW, which covers every named
 # target. Any other C library (glibc, macOS, the BSDs) must be linked

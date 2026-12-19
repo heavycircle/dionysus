@@ -9,6 +9,7 @@ const Ctx = @import("Ctx.zig");
 const cmake = @import("cmake.zig");
 const sdk_cache = @import("sdk_cache.zig");
 const targets = @import("targets.zig");
+const zig = @import("zig.zig");
 const Target = targets.Target;
 
 const marker = "dino-prebuilt.cmake";
@@ -30,13 +31,13 @@ pub fn describe(ctx: *Ctx, sdk: []const u8) []const u8 {
 /// single-file mode), DINO_SDK_PATH (a working tree changes
 /// without its version changing), the dynamic --memcheck build, or when it
 /// couldn't be built, which is a warning rather than a failure.
-pub fn dir(ctx: *Ctx, sdk: []const u8, zig: []const u8, target: Target, mode: cmake.Mode, force: bool) Ctx.Error![]const u8 {
-    if (!(enabled(ctx) or force) or zig.len == 0) return "";
+pub fn dir(ctx: *Ctx, sdk: []const u8, zig_version: []const u8, target: Target, mode: cmake.Mode, force: bool) Ctx.Error![]const u8 {
+    if (!(enabled(ctx) or force) or zig_version.len == 0) return "";
     if (ctx.env.get("DINO_SDK_PATH")) |p| if (p.len != 0) return "";
     if (std.mem.eql(u8, target.triple, targets.memcheck.triple)) return "";
 
     const name = ctx.sprint("{s}-{s}", .{ target.triple, @tagName(mode) });
-    const out = ctx.join(&.{ sdk, "lib", ctx.sprint("zig-{s}", .{safe(ctx, zig)}), name });
+    const out = ctx.join(&.{ sdk, "lib", ctx.sprint("zig-{s}", .{safe(ctx, zig_version)}), name });
     if (ctx.exists(ctx.join(&.{ out, marker }))) return out;
     // Never deleted: it may be another dino's set, just renamed into place.
     if (ctx.exists(out)) {
@@ -84,6 +85,7 @@ fn build(ctx: *Ctx, sdk: []const u8, target: Target, mode: cmake.Mode, out: []co
     if (try cmake.generator(ctx)) |g| configure.appendSlice(ctx.arena, &.{ "-G", g }) catch @panic("OOM");
     configure.appendSlice(ctx.arena, &.{
         ctx.sprint("-DCMAKE_TOOLCHAIN_FILE={s}/cmake/toolchain.cmake", .{cmake.cmakePath(ctx, sdk)}),
+        ctx.sprint("-DDINO_ZIG={s}", .{cmake.cmakePath(ctx, zig.find(ctx) orelse return skip(ctx, "zig was not found", .{}))}),
         ctx.sprint("-DZIG_TARGET={s}", .{target.triple}),
         ctx.sprint("-DCMAKE_BUILD_TYPE={s}", .{mode.cmakeName()}),
         ctx.sprint("-DDINO_SDK_PREBUILD={s}", .{cmake.cmakePath(ctx, result)}),

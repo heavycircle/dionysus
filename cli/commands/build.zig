@@ -9,6 +9,7 @@ const prebuilt = @import("../prebuilt.zig");
 const libraries = @import("../libraries.zig");
 const targets = @import("../targets.zig");
 const files = @import("../files.zig");
+const zig = @import("../zig.zig");
 const Target = targets.Target;
 
 pub const usage =
@@ -225,19 +226,7 @@ fn setup(ctx: *Ctx, opts: Options) Ctx.Error!Project {
         break :blk Io.Dir.cwd().realPathFileAlloc(ctx.io, opts.project, ctx.arena) catch |e|
             return ctx.fail("resolving project directory '{s}': {t}", .{ opts.project, e });
     };
-    return .{ .source_dir = source_dir, .sdk = try sdk_cache.path(ctx), .zig = zigVersion(ctx), .libraries = try libraries.resolve(ctx) };
-}
-
-/// One process start per command; "" if zig can't say, which only means a
-/// later zig that can will start the targets over once.
-pub fn zigVersion(ctx: *Ctx) []const u8 {
-    const result = std.process.run(ctx.arena, ctx.io, .{
-        .argv = &.{ "zig", "version" },
-        .stdout_limit = .limited(4096),
-        .stderr_limit = .limited(4096),
-    }) catch return "";
-    if (Ctx.exitCode(result.term) != 0) return "";
-    return std.mem.trim(u8, result.stdout, " \r\n");
+    return .{ .source_dir = source_dir, .sdk = try sdk_cache.path(ctx), .zig = zig.foundVersion(ctx), .libraries = try libraries.resolve(ctx) };
 }
 
 fn config(ctx: *Ctx, opts: Options, project: Project, target: Target) Ctx.Error!cmake.Config {
@@ -289,14 +278,17 @@ pub fn buildDir(ctx: *Ctx, project: []const u8, target: Target) []const u8 {
     return ctx.join(&.{ project, "build", target.name });
 }
 
-pub const required_tools = [_][]const u8{ "cmake", "zig" };
+/// The first tool every build needs that isn't there, if any.
+pub fn missingTool(ctx: *Ctx) ?[]const u8 {
+    if (ctx.findProgram("cmake") == null) return "cmake";
+    if (zig.find(ctx) == null) return "zig";
+    return null;
+}
 
-fn requireTools(ctx: *Ctx) Ctx.Error!void {
-    for (required_tools) |tool| {
-        if (ctx.findProgram(tool) == null) {
-            return ctx.fail("{s} was not found on PATH (run `dino doctor`)", .{tool});
-        }
-    }
+pub fn requireTools(ctx: *Ctx) Ctx.Error!void {
+    const tool = missingTool(ctx) orelse return;
+    if (std.mem.eql(u8, tool, "zig")) return ctx.fail("zig was not found: `dino update` fetches Zig {s} (see `dino doctor`)", .{zig.version});
+    return ctx.fail("{s} was not found on PATH (run `dino doctor`)", .{tool});
 }
 
 /// clangd and similar tools look for compile_commands.json at the project root.
