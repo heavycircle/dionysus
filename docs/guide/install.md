@@ -51,7 +51,7 @@ dino update
 | [CMake](https://cmake.org/download/) | 3.20 or newer | projects are ordinary CMake projects                                                    |
 | [Ninja](https://ninja-build.org/)    | any           | optional on Linux (`make` works too, more slowly); required on Windows                  |
 
-Most distributions package CMake and Ninja (`apt install cmake ninja-build`); they must be on `PATH`. Zig doesn't have to be: each dino builds with the Zig it was built with, and `dino update` downloads that Zig into dino's cache (`DINO_HOME`) when the `zig` dino would run is another version. The download must be signed with Zig's own key (minisign) and named as the file it was signed as. A `zig` on `PATH` of the same minor version (0.17.x) is used as it is, and nothing is downloaded: the [Docker image](#the-docker-image) has one. Zig is about 60 MB to download and 360 MB unpacked.
+Most distributions package CMake and Ninja (`apt install cmake ninja-build`); they must be on `PATH`. Zig doesn't have to be: each dino builds with the Zig it was built with, and `dino update` downloads that Zig into `~/.local/share/dino/zig` (`$XDG_DATA_HOME/dino/zig`; `~/Library/Application Support/dino/zig` on macOS, `%LOCALAPPDATA%\dino\zig` on Windows) when the `zig` dino would run is another version. The download must be signed with Zig's own key (minisign) and named as the file it was signed as. A `zig` on `PATH` of the same minor version (0.17.x) is used as it is, and nothing is downloaded: the [Docker image](#the-docker-image) has one. Zig is about 60 MB to download and 360 MB unpacked.
 
 To run binaries for other targets, `dino run` and `dino test` also need:
 
@@ -74,7 +74,7 @@ Nightly builds of `main` are on the [nightly release](https://github.com/heavyci
 
 ## Updating
 
-`dino update` replaces dino with the newest release, fetches the Zig the new one builds with if it differs, then runs `dino cache clean`, which removes the SDK and the Zig the old version used:
+`dino update` replaces dino with the newest release, fetches the Zig the new one builds with if it differs, removes the Zig the old one used, then runs `dino cache clean`, which removes the old SDK:
 
 ```sh
 dino update --check            # only say whether there is a newer release
@@ -203,18 +203,18 @@ All required tools found.
 
 ## Environment variables
 
-| Variable                 | Effect                                                                                                                                                                                          |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DINO_HOME`              | Where `dino` keeps its unpacked SDK and the Zig `dino update` fetches. Default: `$XDG_CACHE_HOME/dino` or `~/.cache/dino` (`~/Library/Caches/dino` on macOS, `%LOCALAPPDATA%\dino` on Windows). |
-| `DINO_SDK_PATH`          | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                                                                              |
-| `DINO_SDK_PREBUILT`      | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)).                                                   |
-| `DINO_LIBRARY_PATH`      | [Organization libraries](libraries.md) every project can link.                                                                                                                                  |
-| `DINO_UPDATE_URL`        | Where [`dino update`](#updating) finds releases. Default: `https://github.com/heavycircle/dionysus/releases`.                                                                                   |
-| `DINO_UPDATE_GIT`        | A git repository whose tags `dino update` builds instead of downloading releases ([From source](#building-from-source)).                                                                        |
-| `DINO_UPDATE_PUBLIC_KEY` | The minisign public key releases must be signed with, in place of dino's own.                                                                                                                   |
-| `DINO_ZIG_URL`           | Where `dino update` downloads Zig ([From a mirror](#from-a-mirror)). Default: `https://ziglang.org/download`.                                                                                   |
-| `NO_COLOR`               | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                                                                    |
-| `CLICOLOR_FORCE`         | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.                                                               |
-| `CFLAGS`                 | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                                                                         |
+| Variable                 | Effect                                                                                                                                                                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DINO_HOME`              | Where `dino` keeps its unpacked SDK, and the Zig `dino update` fetches in `zig/`. Default for the SDK: `$XDG_CACHE_HOME/dino` or `~/.cache/dino` (`~/Library/Caches/dino` on macOS, `%LOCALAPPDATA%\dino` on Windows). |
+| `DINO_SDK_PATH`          | Build against this SDK directory instead of the built-in one. Used when working on the SDK itself.                                                                                                                     |
+| `DINO_SDK_PREBUILT`      | `1`: build the SDK once per zig version, target and build mode and share it between projects ([Building](building.md#building-the-sdk-once)).                                                                          |
+| `DINO_LIBRARY_PATH`      | [Organization libraries](libraries.md) every project can link.                                                                                                                                                         |
+| `DINO_UPDATE_URL`        | Where [`dino update`](#updating) finds releases. Default: `https://github.com/heavycircle/dionysus/releases`.                                                                                                          |
+| `DINO_UPDATE_GIT`        | A git repository whose tags `dino update` builds instead of downloading releases ([From source](#building-from-source)).                                                                                               |
+| `DINO_UPDATE_PUBLIC_KEY` | The minisign public key releases must be signed with, in place of dino's own.                                                                                                                                          |
+| `DINO_ZIG_URL`           | Where `dino update` downloads Zig ([From a mirror](#from-a-mirror)). Default: `https://ziglang.org/download`.                                                                                                          |
+| `NO_COLOR`               | Set and not empty: no colors in dino's output or compiler errors, even in a terminal ([no-color.org](https://no-color.org)).                                                                                           |
+| `CLICOLOR_FORCE`         | Set and not `0`: colors even when the output isn't a terminal, for CI logs that show them (GitHub Actions does). `NO_COLOR` wins.                                                                                      |
+| `CFLAGS`                 | Read by CMake on a project's first configure and added to every compile, e.g. `CFLAGS="-Wall -Wextra"`.                                                                                                                |
 
 Next: [your first project](first-project.md).

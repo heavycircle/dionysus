@@ -3,7 +3,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const Ctx = @import("Ctx.zig");
-const sdk_cache = @import("sdk_cache.zig");
 
 /// The Zig that built dino, which it is developed and tested with
 /// (minimum_zig_version in build.zig.zon).
@@ -11,18 +10,38 @@ pub const version = builtin.zig_version_string;
 const tested = builtin.zig_version;
 const exe_name = if (builtin.os.tag == .windows) "zig.exe" else "zig";
 
-/// Where `dino update` puts this dino's Zig: <cache>/zig/0.17.1.
+/// Where `dino update` keeps Zigs, one folder per version. It is installed
+/// data, not cache, so `dino cache` leaves it alone: $DINO_HOME/zig, else
+/// ~/.local/share/dino/zig and the platform's equivalent.
+pub fn root(ctx: *Ctx) ?[]const u8 {
+    if (nonEmpty(ctx.env.get("DINO_HOME"))) |home| return ctx.join(&.{ home, "zig" });
+    const base = switch (builtin.os.tag) {
+        .windows => nonEmpty(ctx.env.get("LOCALAPPDATA")),
+        .macos => if (nonEmpty(ctx.env.get("HOME"))) |h| ctx.join(&.{ h, "Library", "Application Support" }) else null,
+        else => nonEmpty(ctx.env.get("XDG_DATA_HOME")) orelse
+            if (nonEmpty(ctx.env.get("HOME"))) |h| ctx.join(&.{ h, ".local", "share" }) else null,
+    } orelse return null;
+    return ctx.join(&.{ base, "dino", "zig" });
+}
+
+/// Where `dino update` puts this dino's Zig: <root>/0.17.1.
 pub fn dir(ctx: *Ctx) Ctx.Error![]const u8 {
-    return ctx.join(&.{ try sdk_cache.home(ctx), "zig", version });
+    const r = root(ctx) orelse return ctx.fail("cannot locate a data directory; set DINO_HOME", .{});
+    return ctx.join(&.{ r, version });
 }
 
 /// The zig to run, or null when there is none.
 pub fn find(ctx: *Ctx) ?[]const u8 {
-    if (sdk_cache.knownHome(ctx)) |home| {
-        const own = ctx.join(&.{ home, "zig", version, exe_name });
+    if (root(ctx)) |r| {
+        const own = ctx.join(&.{ r, version, exe_name });
         if (ctx.exists(own)) return own;
     }
     return ctx.findProgram("zig");
+}
+
+fn nonEmpty(value: ?[]const u8) ?[]const u8 {
+    const v = value orelse return null;
+    return if (v.len == 0) null else v;
 }
 
 /// What `zig version` printed, or "" without a zig that answers.

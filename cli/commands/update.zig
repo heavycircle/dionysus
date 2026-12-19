@@ -19,9 +19,9 @@ pub const usage =
     \\
     \\Each dino builds with the Zig it was built with. When the zig it would run
     \\(see `dino doctor`) is another version, `dino update` downloads that Zig
-    \\from DINO_ZIG_URL into dino's cache, checked against Zig's signature,
-    \\whether or not there is a newer dino. A new dino fetches its own Zig
-    \\before it replaces this one.
+    \\from DINO_ZIG_URL into ~/.local/share/dino/zig, checked against Zig's
+    \\signature, whether or not there is a newer dino, and removes the other
+    \\Zigs there. A new dino fetches its own Zig before it replaces this one.
     \\
     \\Releases come from DINO_UPDATE_URL, laid out like GitHub's: the newest in
     \\latest/download/, the others in download/v<version>/. A file:// URL reads a
@@ -149,9 +149,23 @@ fn checkReplaceable(ctx: *Ctx, exe: []const u8) Ctx.Error!void {
 }
 
 /// Fetches the Zig this dino needs into zig.dir, unless the zig it would run
-/// is that version already.
+/// is that version already, then removes the other Zigs in zig.root.
 fn ensureZig(ctx: *Ctx, fetcher: *Fetcher) Ctx.Error!void {
-    if (zig.versionOk(zig.foundVersion(ctx))) return;
+    if (!zig.versionOk(zig.foundVersion(ctx))) try fetchZig(ctx, fetcher);
+    const root = zig.root(ctx) orelse return;
+    var dir = Io.Dir.cwd().openDir(ctx.io, root, .{ .iterate = true }) catch return;
+    defer dir.close(ctx.io);
+    // Named first: deleting while iterating may skip entries.
+    var others: std.ArrayList([]const u8) = .empty;
+    var it = dir.iterate();
+    while (it.next(ctx.io) catch null) |entry| {
+        if (std.mem.eql(u8, entry.name, zig.version)) continue;
+        others.append(ctx.arena, ctx.arena.dupe(u8, entry.name) catch @panic("OOM")) catch @panic("OOM");
+    }
+    for (others.items) |name| dir.deleteTree(ctx.io, name) catch |e| ctx.warn("removing {s}: {t}", .{ ctx.join(&.{ root, name }), e });
+}
+
+fn fetchZig(ctx: *Ctx, fetcher: *Fetcher) Ctx.Error!void {
     const folder = "zig-" ++ platform ++ "-" ++ zig.version;
     const name = folder ++ if (builtin.os.tag == .windows) ".zip" else ".tar.xz";
     const base = std.mem.trimEnd(u8, nonEmpty(ctx.env.get("DINO_ZIG_URL")) orelse default_zig_url, "/");

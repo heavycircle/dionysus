@@ -7,7 +7,7 @@ messages you're most likely to meet, what they mean, and what to do.
 
 **``zig was not found: `dino update` fetches Zig 0.17.1 (see `dino doctor`)``**
 
-Run `dino update`: it downloads the Zig this dino builds with into dino's cache ([Installing](install.md)). `dino cache clean --all` removes it too.
+Run `dino update`: it downloads the Zig this dino builds with ([Installing](install.md)).
 
 **``cmake was not found on PATH (run `dino doctor`)``**
 
