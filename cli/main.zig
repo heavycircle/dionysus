@@ -160,6 +160,7 @@ test {
     _ = @import("targets.zig");
     _ = @import("version.zig");
     _ = @import("minisign.zig");
+    _ = @import("zig.zig");
     _ = @import("commands/update.zig");
     _ = @import("commands/build.zig");
     _ = @import("commands/cache.zig");

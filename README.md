@@ -72,12 +72,12 @@ Download the archive for your platform from the [latest release](https://github.
 ```sh
 tar -xJf dino-<version>-x86_64-linux.tar.xz
 install -m755 dino-<version>-x86_64-linux/dino ~/.local/bin/
+dino update                               # fetches the Zig this dino builds with; later, the newest release
 dino doctor                               # checks zig, cmake, a generator, qemu, wine and valgrind
 dino completions                          # tab completion for bash, fish or zsh (optional)
-dino update                               # later: install the newest release
 ```
 
-`dino` is a single executable with the SDK inside it (static on Linux). Building projects with it requires [Zig 0.17.1](https://ziglang.org/download/) and CMake 3.20+ on your `PATH`. `qemu-user` and `wine` are only needed to _run_ foreign targets.
+`dino` is a single executable with the SDK inside it (static on Linux). Building projects with it requires CMake 3.20+ on your `PATH` and Zig 0.17, which `dino update` fetches. `qemu-user` and `wine` are only needed to _run_ foreign targets.
 
 To build `dino` from source instead:
 

@@ -6,6 +6,7 @@ const build = @import("build.zig");
 const files = @import("../files.zig");
 const prebuilt = @import("../prebuilt.zig");
 const sdk_cache = @import("../sdk_cache.zig");
+const zig = @import("../zig.zig");
 
 pub const usage =
     \\Usage: dino cache [clean [--all]]
@@ -71,7 +72,7 @@ const Item = struct {
 /// dino's, still at work.
 fn survey(ctx: *Ctx, home: []const u8) Ctx.Error![]const Item {
     const now = try clock(ctx, home);
-    const zig = build.zigVersion(ctx);
+    const zig_version = zig.foundVersion(ctx);
     const current = sdk_cache.currentName(ctx);
     var items: std.ArrayList(Item) = .empty;
 
@@ -94,7 +95,7 @@ fn survey(ctx: *Ctx, home: []const u8) Ctx.Error![]const Item {
                 const s = size(ctx, dir);
                 prebuilt_size += s;
                 // With no zig to ask, every set may still be the one in use.
-                const in_use = zig.len == 0 or std.mem.eql(u8, zig_dir["zig-".len..], prebuilt.safe(ctx, zig));
+                const in_use = zig_version.len == 0 or std.mem.eql(u8, zig_dir["zig-".len..], prebuilt.safe(ctx, zig_version));
                 // An unused set goes as a whole, leftovers included.
                 var leftovers: u64 = 0;
                 if (in_use) for (try list(ctx, dir)) |set| {

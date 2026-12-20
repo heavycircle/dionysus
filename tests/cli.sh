@@ -461,7 +461,22 @@ case_doctor_checks_zig() {
     done
     printf '#!/bin/sh\necho 0.13.0\n' >bin/zig
     PATH=$work/doctor/bin:$PATH dino doctor >out 2>&1
-    grep -q 'zig .*0\.13\.0.*dino needs Zig' out
+    grep -q 'zig .*0\.13\.0.*dino needs Zig' out || { cat out; return 1; }
+
+    # The Zig `dino update` fetched comes before PATH's, and CMake's builds
+    # find it with no zig on PATH at all.
+    local own dino ok=0
+    own=$DINO_HOME/zig/$(zig version)
+    dino=$(command -v dino)
+    mkdir -p "$own" "$work/nozig" && ln -sf "$(command -v zig)" "$own/zig"
+    PATH=$work/doctor/bin:$PATH dino doctor >out 2>&1
+    grep -qF "] zig          $(zig version) ($own/zig)" out || ok=1
+    ln -sf "$(command -v cmake)" "$work/nozig/cmake"
+    ln -sf "$(command -v ninja || command -v make)" "$work/nozig/"
+    project own_zig
+    PATH=$work/nozig "$dino" build >>out 2>&1 || ok=1
+    rm -rf "$own"
+    [[ $ok == 0 ]] || { cat out; return 1; }
 }
 
 # dino build and dino run leave the test executables out, and editors still

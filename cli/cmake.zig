@@ -5,6 +5,7 @@ const Io = std.Io;
 const Ctx = @import("Ctx.zig");
 const Target = @import("targets.zig").Target;
 const targets = @import("targets.zig");
+const zig = @import("zig.zig");
 
 pub const Mode = enum {
     debug,
@@ -59,6 +60,8 @@ pub fn defines(ctx: *Ctx, cfg: Config) []const []const u8 {
         ctx.sprint("-DCMAKE_BUILD_TYPE={s}", .{buildType(cfg)}),
         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
     }) catch @panic("OOM");
+    // The zig dino runs, rather than the toolchain's search of PATH.
+    if (zig.find(ctx)) |exe| list.append(ctx.arena, ctx.sprint("-DDINO_ZIG={s}", .{cmakePath(ctx, exe)})) catch @panic("OOM");
     // Passed even when empty: a -D left out keeps its old value in CMakeCache.txt.
     list.append(ctx.arena, ctx.sprint("-DDINO_SDK_PREBUILT_DIR={s}", .{cmakePath(ctx, cfg.prebuilt)})) catch @panic("OOM");
     var paths: std.ArrayList([]const u8) = .empty;

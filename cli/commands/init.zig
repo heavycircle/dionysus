@@ -529,11 +529,9 @@ test libraryTargets {
 /// A missing toolchain only skips this step: the files are still a valid
 /// project, and `dino build` reports the missing tool when it's needed.
 fn configureHost(ctx: *Ctx, root: []const u8, folder: ?files.Folder) Ctx.Error!u8 {
-    for (build.required_tools) |tool| {
-        if (ctx.findProgram(tool) == null) {
-            ctx.warn("{s} not found, skipping configure; compile_commands.json appears after the first `dino build`", .{tool});
-            return 0;
-        }
+    if (build.missingTool(ctx)) |tool| {
+        ctx.warn("{s} not found, skipping configure; compile_commands.json appears after the first `dino build`", .{tool});
+        return 0;
     }
     const host = targets.host() orelse {
         ctx.warn("no default target for this host, skipping configure", .{});

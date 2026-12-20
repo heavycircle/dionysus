@@ -8,6 +8,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const Ctx = @import("Ctx.zig");
+const zig = @import("zig.zig");
 
 /// What `zig cc -###` adds for a target on top of the user's flags.
 pub const Probe = struct {
@@ -277,7 +278,8 @@ fn probeZig(ctx: *Ctx, target: []const u8, driver: Driver) RewriteError!Probe {
     // For the macOS targets zig creates the output even with -###, so it
     // goes nowhere rather than into the working directory.
     const null_device = if (builtin.os.tag == .windows) "NUL" else "/dev/null";
-    const result = ctx.capture(&.{ "zig", @tagName(driver), "-target", target, "-###", "-x", language, "-c", "-", "-o", null_device }) catch
+    const exe = zig.find(ctx) orelse return error.ProbeFailed;
+    const result = ctx.capture(&.{ exe, @tagName(driver), "-target", target, "-###", "-x", language, "-c", "-", "-o", null_device }) catch
         return error.ProbeFailed;
     if (result.code != 0) return error.ProbeFailed;
     return parseProbe(ctx.arena, result.stderr) catch error.ProbeFailed;
