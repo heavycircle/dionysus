@@ -1328,23 +1328,46 @@ case_update() {
     grep -q "isn't on PATH" out || { cat out; return 1; }
 
     fresh
-    bin/dino update --check | grep -q '^dino 9.9.9 is available' || return 1
+    # The dino under test may be a nightly (1.7.0-dev.N), which follows nightly: say releases.
+    bin/dino update --check --version latest | grep -q '^dino 9.9.9 is available' || return 1
     # A changed archive, and another key.
     cp "mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz" good.tar.xz
     echo >>"mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz"
-    bin/dino update >out 2>&1 && return 1
+    bin/dino update --version latest >out 2>&1 && return 1
     grep -q "doesn't match its SHA256SUMS entry" out || { cat out; return 1; }
     DINO_INSTALL_DIR=$work/update/tampered sh "$repo/scripts/install.sh" >out 2>&1 && return 1
     grep -q "doesn't match its SHA256SUMS entry" out || { cat out; return 1; }
     [[ ! -e tampered ]] || return 1
     mv good.tar.xz "mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz"
-    DINO_UPDATE_PUBLIC_KEY=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3 bin/dino update >out 2>&1 && return 1
+    DINO_UPDATE_PUBLIC_KEY=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3 bin/dino update --version latest >out 2>&1 && return 1
     grep -q 'WrongKey' out || { cat out; return 1; }
     [[ $(bin/dino version) == "$version" ]] || return 1
-    bin/dino update | grep -q '^cleaned$' || return 1
+    bin/dino update --version stable | grep -q '^cleaned$' || return 1
     [[ $(bin/dino version) == 'dino 9.9.9' ]] || return 1
     # The old file's mode, not 0777 (chmod skips the umask).
     [[ $(stat -c %a bin/dino 2>/dev/null || stat -f %Lp bin/dino) == 700 ]] || return 1
+
+    # Nightly: dino-nightly-<platform>, its version in the signature. A
+    # nightly dino follows it; --version nightly switches to it.
+    local nightly=9.9.10-dev.1+gabcdef0
+    mkdir -p "rel/dino-nightly-$arch-$os" mirror/download/nightly
+    stub "$nightly" >"rel/dino-nightly-$arch-$os/dino"
+    chmod +x "rel/dino-nightly-$arch-$os/dino"
+    tar -C rel -cf - "dino-nightly-$arch-$os" | xz >"mirror/download/nightly/dino-nightly-$arch-$os.tar.xz"
+    (cd mirror/download/nightly && shasum -a 256 dino-* >SHA256SUMS && python3 "$sign" sign SHA256SUMS "version:$nightly") || return 1
+    fresh
+    if [[ $version == *-* ]]; then
+        bin/dino update --check | grep -qF "dino $nightly is available" || return 1
+    fi
+    bin/dino update --version nightly | grep -q '^cleaned$' || return 1
+    [[ $(bin/dino version) == "dino $nightly" ]] || return 1
+    DINO_VERSION=nightly DINO_INSTALL_DIR=$work/update/nightly sh "$repo/scripts/install.sh" >out 2>&1 || { cat out; return 1; }
+    [[ $(nightly/dino version) == "dino $nightly" ]] || return 1
+    # One signed without its version, as nightlies before this were not signed at all.
+    (cd mirror/download/nightly && python3 "$sign" sign SHA256SUMS) || return 1
+    fresh
+    bin/dino update --version nightly >out 2>&1 && return 1
+    grep -q "isn't signed with its version" out || { cat out; return 1; }
 
     # --source: the newest release tag, not a prerelease.
     git init -q src && cd src || return 1

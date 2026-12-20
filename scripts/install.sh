@@ -7,7 +7,7 @@
 # SHA256SUMS, puts dino in ~/.local/bin, then runs `dino update` for the Zig it
 # builds with. Later updates are `dino update`.
 #
-#   DINO_VERSION       a release to install, e.g. 1.7.0 (default: the newest)
+#   DINO_VERSION       a release to install, e.g. 1.7.0, or nightly (default: the newest)
 #   DINO_INSTALL_DIR   where dino goes (default: ~/.local/bin)
 #   DINO_UPDATE_URL    releases laid out like GitHub's, as `dino update` reads
 set -eu
@@ -27,11 +27,11 @@ main() {
 
     base=${DINO_UPDATE_URL:-https://github.com/heavycircle/dionysus/releases}
     base=${base%/}
-    if [ -n "${DINO_VERSION:-}" ]; then
-        url=$base/download/v${DINO_VERSION#v}
-    else
-        url=$base/latest/download
-    fi
+    case ${DINO_VERSION:-latest} in
+    latest | stable) url=$base/latest/download ;;
+    nightly) url=$base/download/nightly ;;
+    *) url=$base/download/v${DINO_VERSION#v} ;;
+    esac
     bin=${DINO_INSTALL_DIR:-$HOME/.local/bin}
 
     tmp=$(mktemp -d)
