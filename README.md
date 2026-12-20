@@ -67,7 +67,13 @@ Stable since 1.0. The `dino` commands, the CMake functions and the SDK's API fol
 
 ## Getting dino
 
-Download the archive for your platform from the [latest release](https://github.com/heavycircle/dionysus/releases/latest) (Linux and macOS, x86_64 and aarch64, as `.tar.xz`; Windows x86_64 as `.zip`, though Windows hosts are not yet tested; see [installing](docs/guide/install.md) for the Mac steps), and put `dino` on your `PATH`:
+On Linux or macOS, the install script puts `dino` in `~/.local/bin` and fetches the Zig it builds with; it needs no sudo:
+
+```sh
+curl -fsSL https://github.com/heavycircle/dionysus/releases/latest/download/install.sh | sh
+```
+
+Or download the archive for your platform from the [latest release](https://github.com/heavycircle/dionysus/releases/latest) (Linux and macOS, x86_64 and aarch64, as `.tar.xz`; Windows x86_64 as `.zip`, though Windows hosts are not yet tested; see [installing](docs/guide/install.md) for the Mac steps), and put `dino` on your `PATH`:
 
 ```sh
 tar -xJf dino-<version>-x86_64-linux.tar.xz
