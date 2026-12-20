@@ -4,7 +4,7 @@ the RFC 8032 reference code; minisign's format is
 https://jedisct1.github.io/minisign/#signature-format.
 
     minisign_sign.py public          # the public key, as DINO_UPDATE_PUBLIC_KEY
-    minisign_sign.py sign <file>     # writes <file>.minisig
+    minisign_sign.py sign <file> [trusted comment]   # writes <file>.minisig
 """
 import base64
 import hashlib
@@ -92,12 +92,12 @@ def b64(data):
 if __name__ == "__main__":
     if sys.argv[1:] == ["public"]:
         print(b64(b"Ed" + KEY_ID + public(SEED)))
-    elif len(sys.argv) == 3 and sys.argv[1] == "sign":
+    elif len(sys.argv) in (3, 4) and sys.argv[1] == "sign":
         path = sys.argv[2]
         with open(path, "rb") as f:
             digest = hashlib.blake2b(f.read()).digest()
         sig = sign(SEED, digest)
-        trusted = "timestamp:0\tfile:" + path.rsplit("/", 1)[-1] + "\thashed"
+        trusted = sys.argv[3] if len(sys.argv) == 4 else "timestamp:0\tfile:" + path.rsplit("/", 1)[-1] + "\thashed"
         with open(path + ".minisig", "w") as f:
             f.write("untrusted comment: dino test key\n")
             f.write(b64(b"ED" + KEY_ID + sig) + "\n")

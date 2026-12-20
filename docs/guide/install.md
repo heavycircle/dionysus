@@ -16,7 +16,7 @@ On Linux and macOS, the install script does all of this: it downloads the archiv
 curl -fsSL https://github.com/heavycircle/dionysus/releases/latest/download/install.sh | sh
 ```
 
-`DINO_VERSION=1.7.0` installs that release instead of the newest, `DINO_INSTALL_DIR` puts `dino` elsewhere, and `DINO_UPDATE_URL` reads a [mirror](#from-a-mirror) as `dino update` does. The script is [scripts/install.sh](../../scripts/install.sh); read it first if you'd rather not pipe it to `sh`. Releases from 1.7 on have it.
+`DINO_VERSION=1.7.0` installs that release instead of the newest (`nightly` the [nightly build](#nightly-builds)), `DINO_INSTALL_DIR` puts `dino` elsewhere, and `DINO_UPDATE_URL` reads a [mirror](#from-a-mirror) as `dino update` does. The script is [scripts/install.sh](../../scripts/install.sh); read it first if you'd rather not pipe it to `sh`. Releases from 1.7 on have it.
 
 By hand:
 
@@ -80,7 +80,7 @@ git clone https://github.com/heavycircle/dionysus && cd dionysus
 zig build -Drelease --prefix ~/.local     # installs ~/.local/bin/dino
 ```
 
-Nightly builds of `main` are on the [nightly release](https://github.com/heavycircle/dionysus/releases/tag/nightly).
+Nightly builds of `main` are on the [nightly release](https://github.com/heavycircle/dionysus/releases/tag/nightly), and `dino update` can [follow them](#nightly-builds).
 
 ## Updating
 
@@ -97,6 +97,12 @@ Before anything is replaced:
 - **Signature:** `SHA256SUMS` must be signed with dino's release key (minisign, as Zig's own releases are), and the archive must match it. A mirror can serve releases but can't forge them. Releases before 1.6.0 aren't signed, so `dino update` can't install them.
 - **The new dino must run:** it has to report the version it was downloaded as, and fetch its Zig. It's written next to the old one and renamed over it, so an interrupted update leaves the old one in place. The old file's permissions are kept.
 - **Refused:** a dino that a package manager installed (Nix, Homebrew), and one in a directory you can't write to. Update those the way they were installed. In the [Docker image](#the-docker-image), pull a newer image instead.
+
+### Nightly builds
+
+`dino update --version nightly` switches to the nightly build of `main`, and from then on `dino update` installs the newest nightly. `dino update --version latest` (or `stable`) switches back to releases, even when the release is older. dino tells which it follows from its own version: a nightly's is a prerelease such as `1.7.0-dev.12+gabcdef0`, and so is a dino built from a checkout of `main`. The install script takes `DINO_VERSION=nightly` too.
+
+Nightlies are signed with the release key, with their version in the signature. Nightlies built before 1.7.0 aren't, so `dino update` can't install them.
 
 ### From a mirror
 

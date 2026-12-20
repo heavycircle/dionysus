@@ -17,6 +17,10 @@ pub const usage =
     \\a mirror can serve releases but not forge them. The new dino must run
     \\before it replaces this one.
     \\
+    \\A nightly dino (a version such as 1.7.0-dev.12+gabcdef0) updates to the
+    \\newest nightly build of main instead, signed the same way, until
+    \\`--version latest` switches it back to releases.
+    \\
     \\Each dino builds with the Zig it was built with. When the zig it would run
     \\(see `dino doctor`) is another version, `dino update` downloads that Zig
     \\from DINO_ZIG_URL into ~/.local/share/dino/zig, checked against Zig's
@@ -34,7 +38,9 @@ pub const usage =
     \\
     \\Options:
     \\    --check             Only say whether there is a newer version
-    \\    --version <v>       Install this version, an older one included
+    \\    --version <v>       Install this version, an older one included;
+    \\                        `nightly` switches to nightly builds, `latest`
+    \\                        (or `stable`) back to releases
     \\    --source            Build a tag from git rather than download a release
     \\    -h, --help          Show this message
     \\
@@ -61,13 +67,29 @@ const release_key = @embedFile("../update.pub");
 const exe_suffix = if (builtin.os.tag == .windows) ".exe" else "";
 /// Release archives are named dino-<version>-<platform>, as scripts/dist.sh does.
 const platform = @tagName(builtin.cpu.arch) ++ "-" ++ @tagName(builtin.os.tag);
-const archive_suffix = "-" ++ platform ++ if (builtin.os.tag == .windows) ".zip" else ".tar.xz";
+const archive_ext = if (builtin.os.tag == .windows) ".zip" else ".tar.xz";
+const archive_suffix = "-" ++ platform ++ archive_ext;
+
+const Channel = enum { release, nightly };
+
+/// A prerelease dino (1.7.0-dev.12+gabcdef0: a nightly, or a build of main) follows nightly.
+fn channelOf(version: []const u8) Channel {
+    const v = std.SemanticVersion.parse(version) catch return .release;
+    return if (v.pre != null) .nightly else .release;
+}
+
+test channelOf {
+    try std.testing.expectEqual(Channel.nightly, channelOf("1.7.0-dev.12+gabcdef0"));
+    try std.testing.expectEqual(Channel.release, channelOf("1.6.0"));
+}
 
 pub fn main(ctx: *Ctx, argv: []const []const u8) Ctx.Error!u8 {
     var args: Args = .{ .items = argv };
     var check = false;
     var source = ctx.env.get("DINO_UPDATE_GIT") != null;
     var wanted: ?[]const u8 = null;
+    // Asked for by name: switched to even when it isn't newer.
+    var channel: ?Channel = null;
     while (args.next()) |arg| {
         if (Args.isHelp(arg)) {
             ctx.print("{s}", .{usage});
@@ -77,9 +99,17 @@ pub fn main(ctx: *Ctx, argv: []const []const u8) Ctx.Error!u8 {
         } else if (std.mem.eql(u8, arg, "--source")) {
             source = true;
         } else if (try args.value(ctx, arg, &.{"--version"})) |v| {
-            const bare = if (std.mem.startsWith(u8, v, "v")) v[1..] else v;
-            _ = std.SemanticVersion.parse(bare) catch return ctx.usage("--version {s}: not a version such as 1.6.0", .{v});
-            wanted = bare;
+            wanted = null;
+            channel = null;
+            if (std.mem.eql(u8, v, "nightly")) {
+                channel = .nightly;
+            } else if (std.mem.eql(u8, v, "latest") or std.mem.eql(u8, v, "stable")) {
+                channel = .release;
+            } else {
+                const bare = if (std.mem.startsWith(u8, v, "v")) v[1..] else v;
+                _ = std.SemanticVersion.parse(bare) catch return ctx.usage("--version {s}: not a version such as 1.6.0, nor nightly or latest", .{v});
+                wanted = bare;
+            }
         } else {
             return ctx.usage("unknown argument '{s}'\n\n{s}", .{ arg, usage });
         }
@@ -96,10 +126,19 @@ pub fn main(ctx: *Ctx, argv: []const []const u8) Ctx.Error!u8 {
         ctx.print("dino {s} is installed already\n", .{current});
         return 0;
     }
-    const found: Found = if (source) try newestTag(ctx, wanted) else try newestRelease(ctx, &fetcher, wanted);
-    if (wanted == null and !isNewer(found.version, current)) {
+    if (source and channel == .nightly) return ctx.usage("--source builds release tags, not nightly", .{});
+    const follows = channel orelse channelOf(current);
+    const found: Found = if (source)
+        try newestTag(ctx, wanted)
+    else if (wanted == null and follows == .nightly)
+        try newestNightly(ctx, &fetcher)
+    else
+        try newestRelease(ctx, &fetcher, wanted);
+    const installed = if (channel != null) std.mem.eql(u8, found.version, current) else !isNewer(found.version, current);
+    if (wanted == null and installed) {
         if (!check) try ensureZig(ctx, &fetcher);
-        ctx.print("dino {s} is up to date (the newest {s} is {s})\n", .{ current, if (source) "tag" else "release", found.version });
+        const kind = if (source) "tag" else if (follows == .nightly) "nightly" else "release";
+        ctx.print("dino {s} is up to date (the newest {s} is {s})\n", .{ current, kind, found.version });
         return 0;
     }
     if (check) {
@@ -177,7 +216,7 @@ fn fetchZig(ctx: *Ctx, fetcher: *Fetcher) Ctx.Error!void {
     const trusted = minisign.verify(key, sig, bytes) catch |e|
         return ctx.fail("{s} isn't signed with Zig's key ({t}): not installing it", .{ url, e });
     // The file name is signed too, so a mirror can't pass another Zig off as this one.
-    if (!signs(trusted, name)) return ctx.fail("{s}'s signature is for another file: not installing it", .{url});
+    if (!std.mem.eql(u8, field(trusted, "file:") orelse "", name)) return ctx.fail("{s}'s signature is for another file: not installing it", .{url});
 
     const dest = try zig.dir(ctx);
     const cwd = Io.Dir.cwd();
@@ -195,40 +234,64 @@ fn fetchZig(ctx: *Ctx, fetcher: *Fetcher) Ctx.Error!void {
         return ctx.fail("installing Zig to {s}: {t}", .{ dest, e });
 }
 
-/// Whether a minisign trusted comment (`timestamp:…<tab>file:<name><tab>hashed`) is for `name`.
-fn signs(trusted: []const u8, name: []const u8) bool {
+/// The value of `key` in a minisign trusted comment (`timestamp:…<tab>file:<name><tab>hashed`).
+fn field(trusted: []const u8, key: []const u8) ?[]const u8 {
     var fields = std.mem.splitScalar(u8, trusted, '\t');
-    while (fields.next()) |field| {
-        if (std.mem.startsWith(u8, field, "file:") and std.mem.eql(u8, field["file:".len..], name)) return true;
+    while (fields.next()) |f| {
+        if (std.mem.startsWith(u8, f, key)) return f[key.len..];
     }
-    return false;
+    return null;
 }
 
-test signs {
+test field {
     const trusted = "timestamp:1793729090\tfile:zig-x86_64-linux-0.17.1.tar.xz\thashed";
-    try std.testing.expect(signs(trusted, "zig-x86_64-linux-0.17.1.tar.xz"));
-    try std.testing.expect(!signs(trusted, "zig-x86_64-linux-0.17.0.tar.xz"));
-    try std.testing.expect(!signs(trusted, "zig-x86_64-linux-0.17.1.tar"));
-    try std.testing.expect(!signs("timestamp:1", "zig-x86_64-linux-0.17.1.tar.xz"));
+    try std.testing.expectEqualStrings("zig-x86_64-linux-0.17.1.tar.xz", field(trusted, "file:").?);
+    try std.testing.expectEqualStrings("1.7.0-dev.3+gabc", field("version:1.7.0-dev.3+gabc", "version:").?);
+    try std.testing.expectEqual(null, field("timestamp:1", "file:"));
     _ = try minisign.PublicKey.parse(zig_key);
 }
 
 fn newestRelease(ctx: *Ctx, fetcher: *Fetcher, wanted: ?[]const u8) Ctx.Error!Found {
-    const base = std.mem.trimEnd(u8, nonEmpty(ctx.env.get("DINO_UPDATE_URL")) orelse default_url, "/");
+    const base = releasesUrl(ctx);
     const dir = if (wanted) |v| ctx.sprint("{s}/download/v{s}", .{ base, v }) else ctx.sprint("{s}/latest/download", .{base});
-    const key_text = nonEmpty(ctx.env.get("DINO_UPDATE_PUBLIC_KEY")) orelse lastLine(release_key);
-    if (key_text.len == 0) return ctx.fail("this dino was built without a release key: set DINO_UPDATE_PUBLIC_KEY, or use --source", .{});
-    const key = minisign.PublicKey.parse(key_text) catch |e| return ctx.fail("the release public key isn't a minisign key ({t})", .{e});
-
-    const sums = try fetcher.get(ctx.sprint("{s}/SHA256SUMS", .{dir}));
-    const sig = try fetcher.getOptional(ctx.sprint("{s}/SHA256SUMS.minisig", .{dir})) orelse
+    const signed = try signedSums(ctx, fetcher, dir) orelse
         return ctx.fail("{s} has no SHA256SUMS.minisig: releases before dino 1.6.0 aren't signed, so `dino update` can't install them", .{dir});
-    _ = minisign.verify(key, sig, sums) catch |e|
-        return ctx.fail("{s}/SHA256SUMS isn't signed with dino's release key ({t}): not installing anything from it", .{ dir, e });
-    const entry = archiveEntry(sums) orelse return ctx.fail("{s}/SHA256SUMS lists no dino for {s}", .{ dir, platform });
+    const entry = archiveEntry(signed.sums) orelse return ctx.fail("{s}/SHA256SUMS lists no dino for {s}", .{ dir, platform });
+    _ = std.SemanticVersion.parse(entry.version) catch return ctx.fail("{s}/SHA256SUMS lists no dino release for {s}", .{ dir, platform });
     if (wanted) |v| if (!std.mem.eql(u8, entry.version, v))
         return ctx.fail("{s}/SHA256SUMS is for {s}, not {s}", .{ dir, entry.version, v });
     return .{ .version = entry.version, .url = ctx.sprint("{s}/{s}", .{ dir, entry.name }), .sha256 = entry.sha256 };
+}
+
+/// The nightly build of main. Its archives are dino-nightly-<platform>, so its
+/// version is in its signature's trusted comment (`version:1.7.0-dev.12+gabcdef0`).
+fn newestNightly(ctx: *Ctx, fetcher: *Fetcher) Ctx.Error!Found {
+    const dir = ctx.sprint("{s}/download/nightly", .{releasesUrl(ctx)});
+    const signed = try signedSums(ctx, fetcher, dir);
+    const version = if (signed) |sig| field(sig.trusted, "version:") orelse "" else "";
+    _ = std.SemanticVersion.parse(version) catch
+        return ctx.fail("{s}/SHA256SUMS isn't signed with its version: nightlies built before dino 1.7.0 can't be installed by `dino update`", .{dir});
+    const entry = archiveEntry(signed.?.sums) orelse return ctx.fail("{s}/SHA256SUMS lists no dino for {s}", .{ dir, platform });
+    if (!std.mem.eql(u8, entry.version, "nightly")) return ctx.fail("{s}/SHA256SUMS lists no nightly dino for {s}", .{ dir, platform });
+    return .{ .version = version, .url = ctx.sprint("{s}/{s}", .{ dir, entry.name }), .sha256 = entry.sha256 };
+}
+
+fn releasesUrl(ctx: *Ctx) []const u8 {
+    return std.mem.trimEnd(u8, nonEmpty(ctx.env.get("DINO_UPDATE_URL")) orelse default_url, "/");
+}
+
+const Signed = struct { sums: []const u8, trusted: []const u8 };
+
+/// `dir`'s SHA256SUMS, checked against dino's release key; null when it has no signature.
+fn signedSums(ctx: *Ctx, fetcher: *Fetcher, dir: []const u8) Ctx.Error!?Signed {
+    const key_text = nonEmpty(ctx.env.get("DINO_UPDATE_PUBLIC_KEY")) orelse lastLine(release_key);
+    if (key_text.len == 0) return ctx.fail("this dino was built without a release key: set DINO_UPDATE_PUBLIC_KEY, or use --source", .{});
+    const key = minisign.PublicKey.parse(key_text) catch |e| return ctx.fail("the release public key isn't a minisign key ({t})", .{e});
+    const sums = try fetcher.get(ctx.sprint("{s}/SHA256SUMS", .{dir}));
+    const sig = try fetcher.getOptional(ctx.sprint("{s}/SHA256SUMS.minisig", .{dir})) orelse return null;
+    const trusted = minisign.verify(key, sig, sums) catch |e|
+        return ctx.fail("{s}/SHA256SUMS isn't signed with dino's release key ({t}): not installing anything from it", .{ dir, e });
+    return .{ .sums = sums, .trusted = trusted };
 }
 
 const Entry = struct { name: []const u8, version: []const u8, sha256: [32]u8 };
@@ -243,9 +306,7 @@ fn archiveEntry(sums: []const u8) ?Entry {
         if (!std.mem.startsWith(u8, name, "dino-") or !std.mem.endsWith(u8, name, archive_suffix)) continue;
         var sha: [32]u8 = undefined;
         _ = std.fmt.hexToBytes(&sha, line[0..64]) catch continue;
-        const version = name["dino-".len .. name.len - archive_suffix.len];
-        _ = std.SemanticVersion.parse(version) catch continue;
-        return .{ .name = name, .version = version, .sha256 = sha };
+        return .{ .name = name, .version = name["dino-".len .. name.len - archive_suffix.len], .sha256 = sha };
     }
     return null;
 }
@@ -257,7 +318,7 @@ test archiveEntry {
     try std.testing.expectEqualStrings("1.6.0", got.version);
     try std.testing.expectEqualStrings("dino-1.6.0" ++ archive_suffix, got.name);
     try std.testing.expectEqual(0x9a, got.sha256[0]);
-    try std.testing.expectEqual(null, archiveEntry(hash ++ "  dino-nightly" ++ archive_suffix ++ "\n"));
+    try std.testing.expectEqualStrings("nightly", archiveEntry(hash ++ "  dino-nightly" ++ archive_suffix ++ "\n").?.version);
 }
 
 fn download(ctx: *Ctx, fetcher: *Fetcher, found: Found, work: []const u8) Ctx.Error![]const u8 {
@@ -274,8 +335,9 @@ fn download(ctx: *Ctx, fetcher: *Fetcher, found: Found, work: []const u8) Ctx.Er
     var out = cwd.openDir(ctx.io, out_path, .{}) catch |e| return ctx.fail("opening {s}: {t}", .{ out_path, e });
     defer out.close(ctx.io);
     unpack(ctx, bytes, out, work) catch |e| return ctx.fail("unpacking {s}: {t}", .{ found.url, e });
-    // Every archive holds one dino-<version>-<platform>/ folder.
-    return ctx.join(&.{ out_path, ctx.sprint("dino-{s}-{s}", .{ found.version, platform }), "dino" ++ exe_suffix });
+    // Every archive holds one folder named as it is: dino-1.6.0-x86_64-linux/, dino-nightly-x86_64-linux/.
+    const name = std.fs.path.basenamePosix(found.url);
+    return ctx.join(&.{ out_path, name[0 .. name.len - archive_ext.len], "dino" ++ exe_suffix });
 }
 
 fn unpack(ctx: *Ctx, bytes: []const u8, out: Io.Dir, work: []const u8) !void {
