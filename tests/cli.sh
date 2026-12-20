@@ -345,22 +345,37 @@ endif()' >>CMakeLists.txt
 }
 
 # Arguments after `--` reach the program unchanged, dino's own options and
-# empty ones included, and its exit code is dino's.
+# empty ones included, and its exit code is dino's. A crash is said, as the
+# shell would, but not a SIGPIPE.
 case_run_arguments_and_exit_code() {
     project run_args
     cat >src/main.c <<'C'
+#include <signal.h>
 #include <stdio.h>
+#include <string.h>
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "segv") == 0)
+        raise(SIGSEGV);
+    if (argc == 2 && strcmp(argv[1], "pipe") == 0)
+        raise(SIGPIPE);
     for (int i = 1; i < argc; i++)
         printf("[%s]\n", argv[i]);
     return 3;
 }
 C
-    dino run -- -C elsewhere --debug 'two words' '' -- >out 2>/dev/null
+    dino run -- -C elsewhere --debug 'two words' '' -- >out 2>err
     local code=$?
     [[ $code == 3 ]] || { echo "exit $code"; cat out; return 1; }
     [[ $(cat out) == $'[-C]\n[elsewhere]\n[--debug]\n[two words]\n[]\n[--]' ]] || { cat out; return 1; }
+    ! grep -q 'killed' err || { cat err; return 1; }
+    dino run --no-build -- segv 2>err
+    code=$?
+    [[ $code == 139 ]] || { echo "exit $code"; cat err; return 1; }
+    grep -qF "error: build/$host/run_args was killed by signal 11 (SIGSEGV)" err || { cat err; return 1; }
+    dino run --no-build -- pipe 2>err
+    code=$?
+    [[ $code == 141 && ! -s err ]] || { echo "exit $code"; cat err; return 1; }
 }
 
 # With two programs dino run asks which; --exe picks one.
