@@ -1,6 +1,6 @@
 # Publishes a release for every vX.Y.Z tag pushed by scripts/release.sh:
 # - a GitHub Release with dino archives for each supported platform,
-#   SHA256SUMS and its minisign signature, and notes generated from the
+#   SHA256SUMS and its minisign signature, install.sh, and notes generated from the
 #   commits in the release (cliff.toml)
 # - the Docker image, for linux/amd64 and linux/arm64, as ghcr.io/<repo>:X.Y.Z,
 #   and as :X.Y if it's the newest

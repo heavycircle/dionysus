@@ -1307,6 +1307,11 @@ case_update() {
     export DINO_UPDATE_PUBLIC_KEY
     version=$(dino version)
 
+    # scripts/install.sh, from the same mirror: off PATH, so it says how to add it.
+    DINO_INSTALL_DIR=$work/update/installed sh "$repo/scripts/install.sh" >out 2>&1 || { cat out; return 1; }
+    [[ $(installed/dino version) == 'dino 9.9.9' ]] || return 1
+    grep -q "isn't on PATH" out || { cat out; return 1; }
+
     fresh
     bin/dino update --check | grep -q '^dino 9.9.9 is available' || return 1
     # A changed archive, and another key.
@@ -1314,6 +1319,9 @@ case_update() {
     echo >>"mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz"
     bin/dino update >out 2>&1 && return 1
     grep -q "doesn't match its SHA256SUMS entry" out || { cat out; return 1; }
+    DINO_INSTALL_DIR=$work/update/tampered sh "$repo/scripts/install.sh" >out 2>&1 && return 1
+    grep -q "doesn't match its SHA256SUMS entry" out || { cat out; return 1; }
+    [[ ! -e tampered ]] || return 1
     mv good.tar.xz "mirror/latest/download/dino-9.9.9-$arch-$os.tar.xz"
     DINO_UPDATE_PUBLIC_KEY=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3 bin/dino update >out 2>&1 && return 1
     grep -q 'WrongKey' out || { cat out; return 1; }
