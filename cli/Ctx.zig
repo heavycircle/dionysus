@@ -225,6 +225,8 @@ fn isExecutable(ctx: *Ctx, path: []const u8) bool {
 pub const ExecOptions = struct {
     cwd: ?[]const u8 = null,
     env: ?*const std.process.Environ.Map = null,
+    /// The program a crash message names, when argv[0] is a runner (qemu, wine).
+    program: ?[]const u8 = null,
 };
 
 /// Runs a child with inherited stdio and returns its exit status,
@@ -254,7 +256,27 @@ pub fn exec(ctx: *Ctx, argv: []const []const u8, options: ExecOptions) Error!u8 
     if (guard.forwarded()) |sig| signals.signalDescendants(ctx.io, ctx.arena, sig);
     const code = exitCode(term);
     ctx.last_status = full orelse code;
+    if (ctx.interrupted == null) reportCrash(ctx, options.program orelse argv[0], term, full);
     return statusByte(ctx.last_status);
+}
+
+/// Says that a child crashed: dino exits with its status, not its signal, so the shell
+/// doesn't ("terminated by signal SIGSEGV").
+fn reportCrash(ctx: *Ctx, program: []const u8, term: std.process.Child.Term, full: ?u32) void {
+    if (builtin.os.tag == .windows) {
+        // NTSTATUS error codes, such as 0xC0000005 for an access violation.
+        const status = full orelse return;
+        if (status < 0xC0000000) return;
+        const name = std.enums.tagName(windows.NTSTATUS, @fromBackingInt(@intCast(status))) orelse "";
+        ctx.errorMessage("{s} crashed with 0x{X} ({s})", .{ program, status, name });
+        return;
+    }
+    if (term != .signal) return;
+    const sig = term.signal;
+    // Quiet as in a shell: Ctrl-C, and `dino run | head` closing the pipe.
+    if (sig == .INT or sig == .PIPE) return;
+    const name = std.enums.tagName(std.posix.SIG, sig) orelse "?";
+    ctx.errorMessage("{s} was killed by signal {d} (SIG{s})", .{ program, @backingInt(sig), name });
 }
 
 /// A failure stays a failure in one byte: codes that don't fit become 1.
