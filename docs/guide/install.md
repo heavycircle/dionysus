@@ -10,6 +10,16 @@ Either way, finish with [`dino doctor`](#checking-the-setup-with-dino-doctor).
 
 ## A release binary
 
+On Linux and macOS, the install script does all of this: it downloads the archive for your machine, checks it against the release's `SHA256SUMS` (not that file's signature, which needs minisign: `dino update` checks that from then on), puts `dino` in `~/.local/bin` (no sudo) and runs `dino update` to fetch Zig. If `~/.local/bin` isn't on your `PATH`, it says what to add.
+
+```sh
+curl -fsSL https://github.com/heavycircle/dionysus/releases/latest/download/install.sh | sh
+```
+
+`DINO_VERSION=1.7.0` installs that release instead of the newest, `DINO_INSTALL_DIR` puts `dino` elsewhere, and `DINO_UPDATE_URL` reads a [mirror](#from-a-mirror) as `dino update` does. The script is [scripts/install.sh](../../scripts/install.sh); read it first if you'd rather not pipe it to `sh`. Releases from 1.7 on have it.
+
+By hand:
+
 `dino` is a single executable with the SDK inside it (static on Linux). Download the archive for your platform
 from the [latest release](https://github.com/heavycircle/dionysus/releases/latest) and put `dino` on
 your `PATH`:

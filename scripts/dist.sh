@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the release archives of dino for every supported host platform, plus
-# SHA256SUMS. Used by .github/workflows/release.yml; runs the same locally:
+# SHA256SUMS and scripts/install.sh. Used by .github/workflows/release.yml; runs the same locally:
 #
 #   scripts/dist.sh 0.1.0 dist
 #
@@ -73,4 +73,6 @@ for platform in "${platforms[@]}"; do
 done
 
 (cd "$out" && sha256sum dino-"$label"-* >SHA256SUMS)
+# Next to the archives, so releases/latest/download/install.sh is the newest.
+cp scripts/install.sh "$out/"
 cat "$out/SHA256SUMS"
