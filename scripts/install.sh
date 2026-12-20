@@ -53,8 +53,10 @@ main() {
     version=$("$bin/dino" version)
     echo "installed $version to $bin/dino"
 
-    # Its own version: fetches Zig if needed, and installs no other dino.
-    "$bin/dino" update --version "${version##* }" ||
+    # Its own version: fetches Zig if needed, and installs no other dino. Its
+    # "installed already" would read as news; errors still reach stderr.
+    echo "checking for the Zig dino builds with (a 60 MB download if it's missing)"
+    "$bin/dino" update --version "${version##* }" >/dev/null ||
         die "dino couldn't fetch its Zig; run \`dino update\` once that's fixed"
 
     case :$PATH: in
@@ -66,6 +68,7 @@ main() {
         echo "    fish_add_path $bin   # fish"
         ;;
     esac
+    echo "Run \`dino doctor\` to check the rest of the setup."
 }
 
 die() {
