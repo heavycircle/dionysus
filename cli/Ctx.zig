@@ -227,6 +227,7 @@ pub const ExecOptions = struct {
     env: ?*const std.process.Environ.Map = null,
     /// The program a crash message names, when argv[0] is a runner (qemu, wine).
     program: ?[]const u8 = null,
+    discard_stdout: bool = false,
 };
 
 /// Runs a child with inherited stdio and returns its exit status,
@@ -242,7 +243,7 @@ pub fn exec(ctx: *Ctx, argv: []const []const u8, options: ExecOptions) Error!u8 
         .argv = argv,
         .cwd = if (options.cwd) |p| .{ .path = p } else .inherit,
         .environ_map = options.env,
-        .stdout = if (ctx.child_stdout_to_stderr) .{ .file = Io.File.stderr() } else .inherit,
+        .stdout = if (options.discard_stdout) .ignore else if (ctx.child_stdout_to_stderr) .{ .file = Io.File.stderr() } else .inherit,
     }) catch |e| switch (e) {
         error.FileNotFound => return ctx.fail("{s} does not exist", .{argv[0]}),
         else => return ctx.fail("unable to start {s}: {t}", .{ argv[0], e }),
