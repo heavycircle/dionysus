@@ -119,7 +119,8 @@ pub fn main(ctx: *Ctx, argv: []const []const u8) Ctx.Error!u8 {
     const exe = std.process.executablePathAlloc(ctx.io, ctx.arena) catch |e| return ctx.fail("finding this dino's path: {t}", .{e});
     if (!check) try checkReplaceable(ctx, exe);
 
-    var fetcher: Fetcher = .{ .ctx = ctx };
+    const stderr = Io.File.stderr();
+    var fetcher: Fetcher = .{ .ctx = ctx, .live = if (stderr.enableAnsiEscapeCodes(ctx.io)) |_| true else |_| false };
     // Asked for itself, as `install` asks a new dino: nothing to look up.
     if (!check and wanted != null and std.mem.eql(u8, wanted.?, current)) {
         try ensureZig(ctx, &fetcher);
@@ -227,7 +228,7 @@ fn fetchZig(ctx: *Ctx, fetcher: *Fetcher) Ctx.Error!void {
     cwd.createDirPath(ctx.io, tmp) catch |e| return ctx.fail("creating {s}: {t}", .{ tmp, e });
     var out = cwd.openDir(ctx.io, tmp, .{}) catch |e| return ctx.fail("opening {s}: {t}", .{ tmp, e });
     defer out.close(ctx.io);
-    unpack(ctx, bytes, out, tmp) catch |e| return ctx.fail("unpacking {s}: {t}", .{ url, e });
+    unpack(fetcher, bytes, out, tmp) catch |e| return ctx.fail("unpacking {s}: {t}", .{ url, e });
     // Only one that doesn't answer `zig version` can be there already.
     cwd.deleteTree(ctx.io, dest) catch {};
     Io.Dir.rename(cwd, ctx.join(&.{ tmp, folder }), cwd, dest, ctx.io) catch |e|
@@ -334,13 +335,16 @@ fn download(ctx: *Ctx, fetcher: *Fetcher, found: Found, work: []const u8) Ctx.Er
     cwd.createDirPath(ctx.io, out_path) catch |e| return ctx.fail("creating {s}: {t}", .{ out_path, e });
     var out = cwd.openDir(ctx.io, out_path, .{}) catch |e| return ctx.fail("opening {s}: {t}", .{ out_path, e });
     defer out.close(ctx.io);
-    unpack(ctx, bytes, out, work) catch |e| return ctx.fail("unpacking {s}: {t}", .{ found.url, e });
+    unpack(fetcher, bytes, out, work) catch |e| return ctx.fail("unpacking {s}: {t}", .{ found.url, e });
     // Every archive holds one folder named as it is: dino-1.6.0-x86_64-linux/, dino-nightly-x86_64-linux/.
     const name = std.fs.path.basenamePosix(found.url);
     return ctx.join(&.{ out_path, name[0 .. name.len - archive_ext.len], "dino" ++ exe_suffix });
 }
 
-fn unpack(ctx: *Ctx, bytes: []const u8, out: Io.Dir, work: []const u8) !void {
+fn unpack(fetcher: *Fetcher, bytes: []const u8, out: Io.Dir, work: []const u8) !void {
+    const ctx = fetcher.ctx;
+    fetcher.status("unpacking", .{});
+    defer fetcher.clear();
     if (builtin.os.tag != .windows) {
         var in: Io.Reader = .fixed(bytes);
         var xz = try std.compress.xz.Decompress.init(&in, std.heap.smp_allocator, &.{});
@@ -420,9 +424,9 @@ fn install(ctx: *Ctx, exe: []const u8, new: []const u8, version: []const u8) Ctx
         return ctx.fail("the new dino doesn't run here or isn't {s} (it says '{s}'); this one is unchanged", .{ version, said });
     // Only the new dino knows which Zig it needs.
     ctx.step("fetching the Zig dino {s} needs", .{version});
-    const fetched = try ctx.capture(&.{ new, "update", "--version", version });
-    if (fetched.code != 0)
-        return ctx.fail("the new dino couldn't fetch its Zig; this one is unchanged:\n{s}", .{std.mem.trimEnd(u8, fetched.stderr, "\r\n")});
+    // Its progress and errors are on stderr; its stdout would say it "is installed already".
+    if (try ctx.exec(&.{ new, "update", "--version", version }, .{ .discard_stdout = true }) != 0)
+        return ctx.fail("the new dino couldn't fetch its Zig; this one is unchanged", .{});
 
     const cwd = Io.Dir.cwd();
     const staged = ctx.sprint("{s}.new", .{exe});
@@ -450,6 +454,8 @@ fn install(ctx: *Ctx, exe: []const u8, new: []const u8, version: []const u8) Ctx
 const Fetcher = struct {
     ctx: *Ctx,
     client: ?std.http.Client = null,
+    /// Whether stderr is a terminal, which gets a status line.
+    live: bool,
 
     fn get(f: *Fetcher, url: []const u8) Ctx.Error![]const u8 {
         return try f.getOptional(url) orelse f.ctx.fail("{s} doesn't exist", .{url});
@@ -467,12 +473,75 @@ const Fetcher = struct {
         }
         const client = try f.http();
         var body: Io.Writer.Allocating = .init(ctx.arena);
-        const result = client.fetch(.{ .location = .{ .url = url }, .response_writer = &body.writer }) catch |e|
-            return ctx.fail("downloading {s}: {t}", .{ url, e });
-        if (result.status == .not_found) return null;
-        if (result.status != .ok)
-            return ctx.fail("downloading {s}: HTTP {d} {s}", .{ url, @backingInt(result.status), result.status.phrase() orelse "" });
+        const code = f.stream(client, url, &body.writer) catch |e| return ctx.fail("downloading {s}: {t}", .{ url, e });
+        if (code == .not_found) return null;
+        if (code != .ok)
+            return ctx.fail("downloading {s}: HTTP {d} {s}", .{ url, @backingInt(code), code.phrase() orelse "" });
         return body.written();
+    }
+
+    /// `std.http.Client.fetch`, with a status line for each stage that can hang.
+    fn stream(f: *Fetcher, client: *std.http.Client, url: []const u8, body: *Io.Writer) !std.http.Status {
+        const io = f.ctx.io;
+        const uri = try std.Uri.parse(url);
+        const host = (uri.host orelse return error.UriMissingHost).percent_encoded;
+        defer f.clear();
+        f.status("connecting to {s}", .{host});
+        var req = try client.request(.GET, uri, .{});
+        defer req.deinit();
+        // Redirects are followed in here, GitHub's to its download host included.
+        f.status("waiting for {s}", .{host});
+        try req.sendBodiless();
+        var redirect_buffer: [8 * 1024]u8 = undefined;
+        var response = try req.receiveHead(&redirect_buffer);
+
+        const code = response.head.status;
+        const total = response.head.content_length;
+        const window: []u8 = if (response.head.content_encoding == .identity) &.{} else try f.ctx.arena.alloc(u8, std.compress.flate.max_window_len);
+        var transfer_buffer: [64]u8 = undefined;
+        var decompress: std.http.Decompress = undefined;
+        const reader = response.readerDecompressing(&transfer_buffer, &decompress, window);
+
+        const name = std.fs.path.basenamePosix(url);
+        const start = Io.Clock.awake.now(io);
+        var drawn: i64 = 0;
+        var got: u64 = 0;
+        // The speed of the last second or so: an average would hide a download that slowed down.
+        var rate: u64 = 0;
+        var since: i64 = 0;
+        var before: u64 = 0;
+        while (true) {
+            got += reader.stream(body, .unlimited) catch |e| switch (e) {
+                error.EndOfStream => return code,
+                error.ReadFailed => return response.bodyErr().?,
+                else => |other| return other,
+            };
+            const ms = start.durationTo(Io.Clock.awake.now(io)).toMilliseconds();
+            if (ms - drawn < 100) continue;
+            drawn = ms;
+            if (since == 0 or ms - since >= 1000) rate = (got - before) * 1000 / @as(u64, @intCast(ms - since));
+            if (ms - since >= 1000) {
+                since = ms;
+                before = got;
+            }
+            var buffer: [bar_width]u8 = undefined;
+            if (total) |t| {
+                f.status("{s} [{s}] {Bi:.1}/{Bi:.1} {Bi:.1}/s", .{ name, bar(&buffer, got, t), got, t, rate });
+            } else {
+                f.status("{s} {Bi:.1} {Bi:.1}/s", .{ name, got, rate });
+            }
+        }
+    }
+
+    /// Replaces the status line, cut rather than wrapped at the terminal's edge.
+    fn status(f: *Fetcher, comptime fmt: []const u8, args: anytype) void {
+        if (!f.live) return;
+        f.ctx.err.print("\r\x1b[K\x1b[?7l" ++ fmt ++ "\x1b[?7h", args) catch {};
+        f.ctx.err.flush() catch {};
+    }
+
+    fn clear(f: *Fetcher) void {
+        f.status("", .{});
     }
 
     fn http(f: *Fetcher) Ctx.Error!*std.http.Client {
@@ -492,6 +561,23 @@ const Fetcher = struct {
         return c;
     }
 };
+
+const bar_width = 20;
+
+fn bar(buffer: *[bar_width]u8, got: u64, total: u64) []const u8 {
+    const filled: usize = @intCast(@min(got, total) * bar_width / @max(total, 1));
+    @memset(buffer[0..filled], '#');
+    @memset(buffer[filled..], '-');
+    return buffer;
+}
+
+test bar {
+    var buffer: [bar_width]u8 = undefined;
+    try std.testing.expectEqualStrings("--------------------", bar(&buffer, 0, 0));
+    try std.testing.expectEqualStrings("##########----------", bar(&buffer, 50, 100));
+    // More than Content-Length says: a compressed response.
+    try std.testing.expectEqualStrings("####################", bar(&buffer, 300, 100));
+}
 
 /// file:///srv/dino or, on Windows, file:///C:/dino, percent-escapes decoded.
 fn filePath(arena: std.mem.Allocator, url: []const u8) []const u8 {
