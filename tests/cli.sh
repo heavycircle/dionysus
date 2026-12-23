@@ -1349,10 +1349,10 @@ case_update() {
     server=$!
     for _ in {1..50}; do grep -q port port && break; sleep 0.1; done
     port=$(sed -n 's/.* port \([0-9]*\).*/\1/p' port)
-    env -u http_proxy -u HTTP_PROXY -u all_proxy -u ALL_PROXY DINO_UPDATE_URL=http://127.0.0.1:$port \
+    env -u http_proxy -u HTTP_PROXY -u all_proxy -u ALL_PROXY DINO_UPDATE_URL="http://127.0.0.1:$port" \
         bin/dino update --version stable >out 2>err
     kill "$server"
-    grep -q '^cleaned$' out && [[ ! -s err ]] || { cat out err; return 1; }
+    [[ $(grep -c "^cleaned$" out) == 1 && ! -s err ]] || { cat out err; return 1; }
     [[ $(bin/dino version) == 'dino 9.9.9' ]] || return 1
     # The old file's mode, not 0777 (chmod skips the umask).
     [[ $(stat -c %a bin/dino 2>/dev/null || stat -f %Lp bin/dino) == 700 ]] || return 1
