@@ -92,6 +92,8 @@ dino update                    # install it
 dino update --version 1.6.0    # install that one, an older one included
 ```
 
+In a terminal, a status line shows what it is connecting to, then a bar with the size and current speed of each download. A bar that stops moving is a stalled connection. Zig is about 55 MB, and ziglang.org can take a few minutes to send it.
+
 Before anything is replaced:
 
 - **Signature:** `SHA256SUMS` must be signed with dino's release key (minisign, as Zig's own releases are), and the archive must match it. A mirror can serve releases but can't forge them. Releases before 1.6.0 aren't signed, so `dino update` can't install them.
