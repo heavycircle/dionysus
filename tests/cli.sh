@@ -1342,7 +1342,17 @@ case_update() {
     DINO_UPDATE_PUBLIC_KEY=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3 bin/dino update --version latest >out 2>&1 && return 1
     grep -q 'WrongKey' out || { cat out; return 1; }
     [[ $(bin/dino version) == "$version" ]] || return 1
-    bin/dino update --version stable | grep -q '^cleaned$' || return 1
+    # Over HTTP, without a status line when stderr isn't a terminal. No proxy:
+    # Zig's HTTP client doesn't read NO_PROXY.
+    local server port
+    python3 -u -m http.server 0 --bind 127.0.0.1 --directory mirror >port 2>/dev/null &
+    server=$!
+    for _ in {1..50}; do grep -q port port && break; sleep 0.1; done
+    port=$(sed -n 's/.* port \([0-9]*\).*/\1/p' port)
+    env -u http_proxy -u HTTP_PROXY -u all_proxy -u ALL_PROXY DINO_UPDATE_URL="http://127.0.0.1:$port" \
+        bin/dino update --version stable >out 2>err
+    kill "$server"
+    [[ $(grep -c "^cleaned$" out) == 1 && ! -s err ]] || { cat out err; return 1; }
     [[ $(bin/dino version) == 'dino 9.9.9' ]] || return 1
     # The old file's mode, not 0777 (chmod skips the umask).
     [[ $(stat -c %a bin/dino 2>/dev/null || stat -f %Lp bin/dino) == 700 ]] || return 1
